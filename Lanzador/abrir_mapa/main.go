@@ -16,7 +16,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
+
+// Puerto fijo: el navegador guarda comentarios y grupos por origen; con puerto al azar se perdían.
+const direccion = "127.0.0.1:47815"
 
 type configMapa struct {
 	Proyecto string `json:"proyecto"`
@@ -60,15 +64,27 @@ func abrir() error {
 		return fmt.Errorf("raiz inválida en motor/mapa.json: %s", cfg.Raiz)
 	}
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	rutaMapa := fmt.Sprintf("/__mapa__/%s/motor/index.html", filepath.ToSlash(relMapa))
+	ln, err := net.Listen("tcp", direccion)
 	if err != nil {
-		return err
+		if mapaYaAbierto("http://"+direccion, cfg.Proyecto) {
+			return abrirNavegador("http://" + direccion + rutaMapa)
+		}
+		fmt.Printf("Aviso: %s está ocupado; en esta sesión no verá los comentarios guardados antes.\n", direccion)
+		if ln, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
+			return err
+		}
 	}
 	srv := &http.Server{Handler: nuevoHandler(mapaDir, raizProyecto, cfg, target)}
-	urlInicio := fmt.Sprintf("http://%s/__mapa__/%s/motor/index.html", ln.Addr().String(), filepath.ToSlash(relMapa))
+	urlInicio := "http://" + ln.Addr().String() + rutaMapa
 
 	fmt.Printf("Map_editor (%s) en %s\n", cfg.Proyecto, urlInicio)
-	fmt.Printf("Conectado en vivo a %s  (Ctrl+C o cierre esta ventana para apagar)\n", target.String())
+	if appEncendida(target) {
+		fmt.Printf("Conectado en vivo a %s\n", target.String())
+	} else {
+		fmt.Printf("%s está apagada: se muestran las pantallas recreadas.\n", target.String())
+	}
+	fmt.Println("Cierre esta ventana (o Ctrl+C) para apagar el mapa.")
 
 	go func() { _ = srv.Serve(ln) }()
 	_ = abrirNavegador(urlInicio)
@@ -77,6 +93,29 @@ func abrir() error {
 	signal.Notify(sig, os.Interrupt)
 	<-sig
 	return srv.Close()
+}
+
+func appEncendida(target *url.URL) bool {
+	host := target.Host
+	if target.Port() == "" {
+		host += ":80"
+	}
+	c, err := net.DialTimeout("tcp", host, 700*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = c.Close()
+	return true
+}
+
+func mapaYaAbierto(base, proyecto string) bool {
+	resp, err := (&http.Client{Timeout: 2 * time.Second}).Get(base + "/__mapa_meta__")
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	var meta map[string]string
+	return json.NewDecoder(resp.Body).Decode(&meta) == nil && meta["proyecto"] == proyecto
 }
 
 func leerConfig(mapaDir string) (configMapa, error) {
@@ -183,8 +222,12 @@ code{background:#eef0f4;padding:2px 6px;border-radius:4px}button{padding:8px 14p
 	mux := http.NewServeMux()
 	mux.HandleFunc("/__mapa_meta__", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		modo := "estatico"
+		if appEncendida(target) {
+			modo = "vivo"
+		}
 		_ = json.NewEncoder(w).Encode(map[string]string{
-			"modo":     "vivo",
+			"modo":     modo,
 			"proyecto": cfg.Proyecto,
 			"url_app":  baseTarget,
 			"mapa":     filepath.Base(mapaDir),

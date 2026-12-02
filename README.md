@@ -2,7 +2,7 @@
 
 Un catálogo visual local y prototipo interactivo, al estilo de Figma o Penpot, para tu app: reúne tus tokens, componentes y **pantallas navegables con clics** en un mismo lugar. Comparas todo en modo claro, oscuro y estilos propuestos, navegas entre módulos, cambias tamaños de pantalla, ajustas estilos visualmente y copias la lista de cambios para llevarla al código.
 
-Es solo HTML, CSS, JavaScript y Python estándar. Funciona abriendo un archivo (`file://`), sin servidor, sin dependencias y sin IA; ni el motor ni `mapa.py` usan la red.
+Es solo HTML, CSS, JavaScript y Python estándar. Funciona abriendo un archivo (`file://`), sin servidor, sin dependencias y sin IA; ni el motor ni `mapa.py` usan la red. Si `motor/mapa.json` define `url_app`, `Abrir mapa.exe` muestra la app en vivo y, si está apagada, las pantallas recreadas.
 
 La idea es una **simbiosis**: la app anfitriona se adapta un poco al mapa y el mapa se adapta a la app.
 
@@ -56,7 +56,7 @@ Si un comando no puede ejecutarse (por ejemplo, falta un marcador en `motor/inde
    - **`App`** muestra la recreación interactiva completa de tu aplicación: entra a los módulos haciendo clic en el menú lateral o en botones, cambia de pestañas, prueba estados (con datos / vacío) y abre diálogos modales. Puedes probarla en **Escritorio**, **Tablet** o **Móvil**.
    - **`Catálogo`** muestra el lienzo infinito con todos tus objetos y variantes lado a lado. La rueda acerca y aleja; arrastra el fondo (o espacio y arrastrar) para desplazarte; **Ajustar** encuadra todo.
 2. **Compara estilos y temas.** Elige un estilo en el selector (`Actual`, `A`, `B`) y cambia entre modo claro y oscuro: tanto el catálogo como la app completa reaccionan al instante usando las variables CSS.
-3. **Inspecciona y prueba cambios.** En `App`, cambia de **Navegar** a **Inspeccionar** (o usa `Alt+clic` en cualquier momento); en `Catálogo`, haz clic sobre cualquier elemento. Edita en el inspector su color, fondo, borde, radio o tamaño de letra. Vaciar el campo quita la edición. Cada edición vale para ese estilo y tema, y **no modifica ningún archivo**.
+3. **Inspecciona y prueba cambios.** En `App`, cambia de **Usar** a **Seleccionar** (o usa `Alt+clic` en cualquier momento); en `Catálogo`, haz clic sobre cualquier elemento. Edita en el inspector su color, fondo, borde, radio o tamaño de letra. Vaciar el campo quita la edición. Cada edición vale para ese estilo y tema, y **no modifica ningún archivo**.
 4. **Comenta.** Puedes dejar comentarios en un objeto, una pantalla, un diálogo o un elemento concreto.
 5. **Copia.** **Copiar cambios** genera un texto que empieza por `CAMBIOS MAPA <proyecto>`, con todas las ediciones y comentarios (tanto de catálogo como de pantallas) y su archivo de origen.
 6. **Aplica.** Lleva esos cambios al código (a mano o con un agente) y actualiza el `html` correspondiente.

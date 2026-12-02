@@ -51,6 +51,7 @@ body {
 #lienzo.espacio * { cursor: grab !important; }
 #mundo { position: absolute; top: 0; left: 0; display: flex; align-items: flex-start; gap: 80px; width: max-content; transform-origin: 0 0; }
 .vacio { padding: 40px; width: 420px; }
+.me-pasos { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
 .frame { border: 1px dashed var(--me-borde-fuerte); border-radius: 12px; padding: 24px; }
 .frame > h2 { margin: 0 0 16px; font-size: 22px; }
 .rejilla { display: grid; grid-template-columns: repeat(2, 480px); gap: 28px; align-items: start; }

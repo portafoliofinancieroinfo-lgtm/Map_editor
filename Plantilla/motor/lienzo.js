@@ -877,14 +877,22 @@
     ];
   }
 
+  const pasos = () => [
+    h('h3', {}, 'Cómo pedir un cambio'),
+    h('ol', { class: 'me-pasos' },
+      h('li', {}, vistaActual === 'app'
+        ? 'Pulse "Seleccionar" (o Alt+clic) y haga clic en lo que quiere cambiar.'
+        : 'Haga clic en un elemento del lienzo, o elíjalo en la lista de la izquierda.'),
+      h('li', {}, 'En este panel cambie color o tamaño, o escriba un comentario.'),
+      h('li', {}, 'Pulse "Copiar cambios" y pegue el texto a quien edite el código.')),
+    h('p', {}, vistaActual === 'app'
+      ? 'Para varios elementos a la vez: "Selección múltiple" o Ctrl+clic. Nada de esto modifica archivos.'
+      : 'Arrastre el fondo para moverse y use la rueda para acercar. Nada de esto modifica archivos.')
+  ];
+
   function inspeccionar() {
     if (!sel) {
-      inspector.replaceChildren(
-        h('p', {}, vistaActual === 'app'
-          ? 'Navegue por su aplicación real. Active "Inspeccionar" (o Alt+clic) y use "Multi" (o Shift/Ctrl+clic) para agrupar varios elementos.'
-          : 'Seleccione un objeto en las capas o un elemento en el lienzo.'),
-        vistaActual === 'catalogo' && h('p', {}, 'Arrastre el fondo (o espacio y arrastrar) para moverse; use la rueda para acercar.')
-      );
+      inspector.replaceChildren(...pasos());
       return;
     }
 
@@ -934,7 +942,7 @@
               type: 'button', title: 'Quitar del grupo', 'aria-label': 'Quitar del grupo',
               onclick: () => { g.items = g.items.filter((x) => !mismoElemento(x, it)); guardar(); aplicarMarcasGrupos(); construirCapas(); inspeccionar(); }
             }, '×'))))
-          : h('p', {}, 'Con "Multi" (o Shift/Ctrl+clic) pulsa elementos en la pantalla para añadirlos aquí.'),
+          : h('p', {}, 'Con "Selección múltiple" (o Ctrl+clic) pulse elementos en la pantalla para añadirlos aquí.'),
         muestra
           ? [h('h3', {}, 'Editar estilos de todo el grupo'), ...PROPS.map((prop) => campo(muestra, prop, (p, v) => editarGrupo(g, p, v)))]
           : (g.items || []).length ? h('p', {}, 'Abra la ruta o pantalla donde están estos elementos para editar sus estilos en bloque.') : null,
@@ -1002,7 +1010,7 @@
         h('h3', {}, 'Estilos calculados (vaciar un campo quita la edición)'), ...PROPS.map((prop) => campo(el, prop))
       );
     } else if (esPantalla(sel) || esVivo(sel)) {
-      partes.push(h('p', {}, 'Active "Inspeccionar" (o Alt+clic) y pulse cualquier elemento para editarlo. Use "Multi" (o Shift/Ctrl+clic) para seleccionar varios en grupo.'));
+      partes.push(...pasos());
     }
 
     const ediciones = datos.ediciones.filter(coincideItem);
@@ -1132,6 +1140,8 @@
   $('buscar').addEventListener('input', (e) => filtrarCapas(e.target.value));
 
   function contar() {
+    const total = datos.ediciones.length + datos.comentarios.length + datos.grupos.length;
+    $('btnCopiar').textContent = total ? `Copiar cambios (${total})` : 'Copiar cambios';
     document.querySelectorAll('[data-cuenta]').forEach((n) => {
       const clave = n.dataset.cuenta;
       let c = 0;
@@ -1301,6 +1311,7 @@
     fetch('/__mapa_meta__')
       .then((r) => (r.ok ? r.json() : null))
       .then((meta) => {
+        if (meta?.modo === 'estatico') avisar(`App apagada: está viendo la recreación. Para verla en vivo, enciéndala en ${meta.url_app} y recargue (F5).`);
         if (!meta || meta.modo !== 'vivo') return;
         appEnVivo = true;
         avisar(`Conectado a ${meta.url_app}`);
