@@ -74,6 +74,7 @@
   <form method="dialog"><button type="button" id="btnCopiarTexto" class="principal">Copiar</button> <button>Cerrar</button></form>
 </dialog>
 <script>window.MAPA={modulos:[],pantallas:[],appConfig:null,modulo(m){this.modulos.push(m)},pantalla(p){this.pantallas.push(p)},app(a){this.appConfig=a}}</script>
+<script>if(location.protocol==='http:'||location.protocol==='https:'){fetch('/__mapa_latido__').catch(()=>{});setInterval(()=>fetch('/__mapa_latido__').catch(()=>{}),15000);}</script>
 <!-- MAPA:OBJETOS -->
 <script src="../objetos/01-ejemplo.js"></script>
 <!-- /MAPA:OBJETOS -->

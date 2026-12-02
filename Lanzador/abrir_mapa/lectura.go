@@ -59,7 +59,8 @@ func comandos(raiz string, e *configEncender) ([]*exec.Cmd, error) {
 			return nil, fmt.Errorf("falta %s: compile primero la aplicación", exe)
 		}
 		c := exec.Command(exe, p[1:]...)
-		c.Dir, c.Env, c.Stdout, c.Stderr = filepath.Dir(exe), env, os.Stdout, os.Stderr
+		c.Dir, c.Env = filepath.Dir(exe), env
+		ocultarVentana(c)
 		cmds = append(cmds, c)
 	}
 	if len(cmds) == 0 {
@@ -70,7 +71,9 @@ func comandos(raiz string, e *configEncender) ([]*exec.Cmd, error) {
 
 func matar(c *exec.Cmd) {
 	if runtime.GOOS == "windows" { // /T: también los procesos que la app abrió
-		_ = exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(c.Process.Pid)).Run()
+		tk := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(c.Process.Pid))
+		ocultarVentana(tk)
+		_ = tk.Run()
 	}
 	_ = c.Process.Kill()
 }

@@ -10,9 +10,7 @@ import (
 
 func main() {
 	if err := abrirDemo(); err != nil {
-		fmt.Fprintln(os.Stderr, "\nNo se pudo preparar la demo:", err)
-		fmt.Println("Presione Enter para cerrar.")
-		fmt.Scanln()
+		mostrarError("Map_editor", "No se pudo preparar la demo:\n\n"+err.Error())
 		os.Exit(1)
 	}
 }
@@ -43,14 +41,21 @@ func correrPython(dir string, args ...string) error {
 		}
 	}
 	c := exec.Command(py, args...)
-	c.Dir, c.Stdout, c.Stderr = dir, os.Stdout, os.Stderr
-	return c.Run()
+	c.Dir = dir
+	ocultarVentana(c)
+	out, err := c.CombinedOutput()
+	if err != nil && len(out) > 0 {
+		return fmt.Errorf("%w\n%s", err, string(out))
+	}
+	return err
 }
 
 func abrirNavegador(ruta string) error {
 	switch runtime.GOOS {
 	case "windows":
-		return exec.Command("cmd", "/c", "start", "", ruta).Start()
+		cmd := exec.Command("cmd", "/c", "start", "", ruta)
+		ocultarVentana(cmd)
+		return cmd.Start()
 	case "darwin":
 		return exec.Command("open", ruta).Start()
 	default:

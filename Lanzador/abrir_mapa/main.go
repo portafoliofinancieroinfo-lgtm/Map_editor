@@ -17,12 +17,15 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
 
 // Puerto fijo: el navegador guarda comentarios y grupos por origen; con puerto al azar se perdían.
 const direccion = "127.0.0.1:47815"
+
+var ultimoLatido atomic.Int64
 
 type configMapa struct {
 	Proyecto       string          `json:"proyecto"`
@@ -35,9 +38,7 @@ type configMapa struct {
 
 func main() {
 	if err := abrir(); err != nil {
-		fmt.Fprintln(os.Stderr, "No se pudo abrir el mapa:", err)
-		fmt.Println("Presione Enter para cerrar.")
-		fmt.Scanln()
+		mostrarError("Map_editor", "No se pudo abrir el mapa:\n\n"+err.Error())
 		os.Exit(1)
 	}
 }
@@ -101,10 +102,27 @@ func abrir() error {
 	}
 	fmt.Println("Cierre esta ventana (o Ctrl+C) para apagar el mapa.")
 
+	ultimoLatido.Store(time.Now().UnixNano())
+	cerrar := make(chan struct{}, 1)
+	go func() {
+		for range time.Tick(10 * time.Second) {
+			if time.Since(time.Unix(0, ultimoLatido.Load())) > 90*time.Second {
+				select {
+				case cerrar <- struct{}{}:
+				default:
+				}
+				return
+			}
+		}
+	}()
+
 	go func() { _ = srv.Serve(ln) }()
 	_ = abrirNavegador(urlInicio)
 
-	<-sig
+	select {
+	case <-sig:
+	case <-cerrar:
+	}
 	return srv.Close()
 }
 
@@ -233,6 +251,10 @@ code{background:#eef0f4;padding:2px 6px;border-radius:4px}button{padding:8px 14p
 	}
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("/__mapa_latido__", func(w http.ResponseWriter, r *http.Request) {
+		ultimoLatido.Store(time.Now().UnixNano())
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("/__mapa_meta__", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		modo := "estatico"
@@ -288,7 +310,9 @@ code{background:#eef0f4;padding:2px 6px;border-radius:4px}button{padding:8px 14p
 func abrirNavegador(ruta string) error {
 	switch runtime.GOOS {
 	case "windows":
-		return exec.Command("cmd", "/c", "start", "", ruta).Start()
+		cmd := exec.Command("cmd", "/c", "start", "", ruta)
+		ocultarVentana(cmd)
+		return cmd.Start()
 	case "darwin":
 		return exec.Command("open", ruta).Start()
 	default:
