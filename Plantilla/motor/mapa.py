@@ -568,7 +568,7 @@ def instalar(proyecto, carpeta):
     destino.mkdir(parents=True, exist_ok=True)
     if nuevo:  # primero: si algo falla a medias, reinstalar sigue reconociendo el mapa
         config = {"proyecto": raiz.name, "raiz": Path(os.path.relpath(str(raiz), str(destino))).as_posix(),
-                  "tokens": None, "ignorar": []}
+                  "tokens": None, "ignorar": [], "solo_lectura": True}
         escribir(destino / "motor" / "mapa.json", a_json(config))
     for final, datos in copias:
         final.parent.mkdir(parents=True, exist_ok=True)

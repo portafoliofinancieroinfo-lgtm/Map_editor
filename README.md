@@ -67,19 +67,18 @@ Las ediciones y comentarios se guardan en el `localStorage` del navegador, con l
 
 Al seleccionar un elemento, el inspector muestra su relleno, margen y separación, qué variables CSS coinciden con su color, fondo y borde, y un botón **Copiar CSS**. También calcula el contraste WCAG AA del texto (no es posible sobre imágenes o degradados) y avisa si un control no tiene nombre accesible. Cada elemento comentado lleva un marcador numerado (solo los del estilo y tema activos); la lista **Comentarios** de la izquierda los muestra todos y, al pulsar uno, cambia a su estilo y tema y navega hasta él. Atajos: `V` Usar, `S` Seleccionar, `C` comentar, `M` selección múltiple, `?` ayuda; no actúan mientras escribe en un campo.
 
-### App apagada: copia oculta con datos de prueba
+### App real en modo lectura
 
-Si `url_app` no responde, `Abrir mapa.exe` puede encender la app sin ventana, con una carpeta de datos aparte (`%LocalAppData%\Map_editor\<proyecto>\demo`). Se configura en `motor/mapa.json`:
+Con `url_app`, la vista App usa tu aplicación real. **De fábrica es de solo lectura:** solo pasan las consultas (GET) y los POST listados en `lectura_permite` (normalmente entrar y salir). Para permitir guardar: `"solo_lectura": false`. El bloqueo solo aplica a lo que pasa por el mapa.
+
+Si la app está apagada, `Abrir mapa.exe` puede encenderla sin ventana:
 
 ```
-"demo": {
-  "url": "http://127.0.0.1:47816",
-  "env": { "MIS_DATOS": "{datos}" },
-  "procesos": [["bin/miapp.exe", "-addr", "127.0.0.1:47816"]]
-}
+"encender": { "env": { "SIN_VENTANA": "1" }, "procesos": [["bin/miapp.exe"]] },
+"lectura_permite": ["/api/entrar", "/api/salir"]
 ```
 
-El ejecutable debe estar dentro del proyecto; `{datos}` es la carpeta de prueba y `{llave}` un secreto propio de ella.
+El ejecutable debe estar dentro del proyecto.
 
 ## La simbiosis
 

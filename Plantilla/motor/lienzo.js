@@ -1617,7 +1617,7 @@
         if (meta?.modo === 'estatico') avisar(`App apagada: está viendo la recreación. Para verla en vivo, enciéndala en ${meta.url_app} y recargue (F5).`);
         if (!meta || meta.modo !== 'vivo') return;
         appEnVivo = true;
-        avisar(meta.datos === 'prueba' ? 'App real con datos de prueba (su información real no se toca).' : `Conectado a ${meta.url_app}`);
+        avisar(meta.lectura === 'true' ? 'Modo lectura: es su app real; desde el mapa no se guarda nada.' : `Conectado a ${meta.url_app}`);
         cambiarVista(datos.vista === 'catalogo' ? 'catalogo' : 'app');
       })
       .catch(() => {});

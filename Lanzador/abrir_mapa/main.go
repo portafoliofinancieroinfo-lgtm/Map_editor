@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -24,11 +25,12 @@ import (
 const direccion = "127.0.0.1:47815"
 
 type configMapa struct {
-	Proyecto string      `json:"proyecto"`
-	Raiz     string      `json:"raiz"`
-	UrlApp   string      `json:"url_app"`
-	Demo     *configDemo `json:"demo"`
-	datos    string      // "prueba" cuando se encendió la app de demostración
+	Proyecto       string          `json:"proyecto"`
+	Raiz           string          `json:"raiz"`
+	UrlApp         string          `json:"url_app"`
+	Encender       *configEncender `json:"encender"`
+	SoloLectura    *bool           `json:"solo_lectura"` // sin la clave: sí
+	LecturaPermite []string        `json:"lectura_permite"`
 }
 
 func main() {
@@ -80,15 +82,13 @@ func abrir() error {
 	}
 	sig := make(chan os.Signal, 1)                    // antes de la demo: cerrar durante su arranque también debe apagarla
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM) // SIGTERM: cerrar la ventana de la consola
-	if cfg.Demo != nil && !appEncendida(target) {
-		fmt.Println("La aplicación está apagada: encendiendo una copia oculta con datos de prueba...")
-		demo, apagar, err := encenderDemo(raizProyecto, cfg.Proyecto, cfg.Demo)
+	if cfg.Encender != nil && !appEncendida(target) {
+		fmt.Println("La aplicación está apagada: encendiéndola sin ventana...")
+		apagar, err := encender(raizProyecto, cfg.Encender, target)
 		if err != nil {
 			fmt.Println("No se pudo:", err)
-		} else {
-			defer apagar()
-			target, cfg.datos = demo, "prueba"
 		}
+		defer apagar()
 	}
 	srv := &http.Server{Handler: nuevoHandler(mapaDir, raizProyecto, cfg, target)}
 	urlInicio := "http://" + ln.Addr().String() + rutaMapa
@@ -243,7 +243,7 @@ code{background:#eef0f4;padding:2px 6px;border-radius:4px}button{padding:8px 14p
 			"modo":     modo,
 			"proyecto": cfg.Proyecto,
 			"url_app":  baseTarget,
-			"datos":    cfg.datos,
+			"lectura":  strconv.FormatBool(soloLectura(cfg)),
 			"mapa":     filepath.Base(mapaDir),
 		})
 	})
@@ -273,8 +273,16 @@ code{background:#eef0f4;padding:2px 6px;border-radius:4px}button{padding:8px 14p
 		defer f.Close()
 		http.ServeContent(w, r, info.Name(), info.ModTime(), f)
 	})
-	mux.Handle("/", proxy)
-	return mux
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if !permitida(cfg, r) {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "Mapa en modo lectura: aquí no se guardan cambios."})
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	})
+	return soloLocal(mux)
 }
 
 func abrirNavegador(ruta string) error {
