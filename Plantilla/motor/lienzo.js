@@ -67,6 +67,43 @@
     contar();
   }
 
+  const nombresAutoRutas = {};
+  const SLOTS_UI = {
+    button: 'Botón', input: 'Campo', textarea: 'Área de texto', 'select-trigger': 'Selector',
+    'dialog-content': 'Diálogo', badge: 'Insignia', card: 'Tarjeta', 'kpi-card': 'Tarjeta KPI',
+    'empty-state': 'Estado vacío', 'page-header': 'Cabecera', 'alert-banner': 'Aviso',
+    switch: 'Interruptor', 'filter-chip': 'Filtro', label: 'Etiqueta'
+  };
+  const TAGS_UI = {
+    button: 'Botón', a: 'Enlace', input: 'Campo', select: 'Selector', textarea: 'Área de texto',
+    table: 'Tabla', th: 'Columna', td: 'Celda', h1: 'Título', h2: 'Subtítulo', h3: 'Encabezado',
+    header: 'Cabecera', nav: 'Navegación', aside: 'Panel lateral', section: 'Sección',
+    article: 'Tarjeta', form: 'Formulario', label: 'Etiqueta'
+  };
+  const acortar = (s, max = 30) => {
+    const t = String(s || '').replace(/\s+/g, ' ').trim();
+    return !t ? '' : (t.length > max ? t.slice(0, max - 3) + '...' : t);
+  };
+  function etiquetaElemento(el) {
+    if (!el || !el.tagName) return '';
+    const slot = el.getAttribute('data-slot');
+    const tipo = (slot && SLOTS_UI[slot]) || TAGS_UI[el.tagName.toLowerCase()] || el.tagName.toLowerCase();
+    const bruto = el.getAttribute('aria-label') || el.getAttribute('placeholder') || (el.children.length <= 2 ? el.textContent : '');
+    const txt = acortar(bruto, 30);
+    return txt ? `${tipo} "${txt}"` : tipo;
+  }
+  function detectarNombreRutaUI(doc) {
+    if (!doc) return '';
+    for (const selCss of ['main h1, header h1, h1', '[aria-current="page"], nav [aria-current]']) {
+      for (const n of doc.querySelectorAll(selCss)) {
+        if (n.closest('[hidden]')) continue;
+        const txt = acortar(n.textContent, 48);
+        if (txt) return txt;
+      }
+    }
+    return acortar(doc.title, 48);
+  }
+
   const estilo = () => raiz.dataset.estilo;
   const tema = () => raiz.dataset.theme;
   const nombreContexto = (x) => `${x.estilo === 'actual' ? 'Actual' : x.estilo}, ${x.tema === 'dark' ? 'oscuro' : 'claro'}`;
@@ -74,7 +111,8 @@
   const esPantalla = (x) => x && x.tipo === 'pantalla';
   const esVivo = (x) => x && x.tipo === 'vivo';
   const esGrupo = (x) => x && x.tipo === 'grupo';
-  const nombreRuta = (r) => (datos.nombresRutas && datos.nombresRutas[r]) || '';
+  const nombreManualRuta = (r) => (datos.nombresRutas && datos.nombresRutas[r]) || '';
+  const nombreRuta = (r) => nombreManualRuta(r) || nombresAutoRutas[r] || '';
   const etiquetaRuta = (r) => {
     const n = nombreRuta(r);
     return n ? `${n} (${r})` : r;
@@ -152,9 +190,10 @@
   const delContexto = (x) => x.estilo === estilo() && x.tema === tema();
 
   function descripcionItem(x) {
-    if (esVivo(x)) return `${etiquetaRuta(x.rutaApp)} · ${x.firma || 'pantalla'}`;
-    if (esPantalla(x)) return `${x.dialogo || x.pantalla} · ${x.firma || 'pantalla'}`;
-    return `${x.obj} (${nombreVariante(x.obj, x.vi)}) · ${x.firma || 'objeto'}`;
+    const elem = x.etiqueta || x.firma || 'pantalla';
+    if (esVivo(x)) return `${etiquetaRuta(x.rutaApp)} · ${elem}`;
+    if (esPantalla(x)) return `${x.dialogo || x.pantalla} · ${elem}`;
+    return `${x.obj} (${nombreVariante(x.obj, x.vi)}) · ${x.etiqueta || x.firma || 'objeto'}`;
   }
 
   /* ---------- grupos de colores ---------- */
@@ -342,9 +381,24 @@
     aplicarMarcasGrupos();
   }
 
+  function capturarNombreVivo(r) {
+    const d = docVivo();
+    const auto = detectarNombreRutaUI(d);
+    if (auto && nombresAutoRutas[r] !== auto) {
+      nombresAutoRutas[r] = auto;
+      $('rutaApp').textContent = etiquetaRuta(r);
+      if (vistaActual === 'app') {
+        construirCapas();
+        if (esVivo(sel) && sel.rutaApp === r) inspeccionar();
+      }
+    }
+  }
+
   function actualizarRutaViva(forzar) {
     if (!appEnVivo) return;
     const r = rutaActualVivo();
+    const auto = detectarNombreRutaUI(docVivo());
+    if (auto) nombresAutoRutas[r] = auto;
     $('rutaApp').textContent = etiquetaRuta(r);
     if (r !== ultimaRutaViva || forzar) {
       ultimaRutaViva = r;
@@ -355,6 +409,7 @@
         if (!sel || (esVivo(sel) && sel.rutaApp !== r)) seleccionar({ tipo: 'vivo', rutaApp: r });
         else marcar();
       }
+      setTimeout(() => { if (appEnVivo && rutaActualVivo() === r) capturarNombreVivo(r); }, 250);
     }
   }
 
@@ -380,7 +435,7 @@
       e.stopPropagation();
       const target = e.target;
       const r = target === d.body ? '' : ruta(target, d.body);
-      manejarClickElemento({ tipo: 'vivo', rutaApp: rutaActualVivo(), ruta: r, firma: firma(target) }, e);
+      manejarClickElemento({ tipo: 'vivo', rutaApp: rutaActualVivo(), ruta: r, firma: firma(target), etiqueta: etiquetaElemento(target) }, e);
     }, true);
 
     d.addEventListener('click', (e) => {
@@ -547,10 +602,10 @@
     if (dlgCuerpo && dialogoActivo) {
       const dlg = mapaDialogos.get(dialogoActivo);
       const r = e.target === cuerpo ? '' : ruta(e.target, cuerpo);
-      manejarClickElemento({ tipo: 'pantalla', pantalla: dlg.pantallaId, dialogo: dialogoActivo, ruta: r, firma: firma(e.target) }, e);
+      manejarClickElemento({ tipo: 'pantalla', pantalla: dlg.pantallaId, dialogo: dialogoActivo, ruta: r, firma: firma(e.target), etiqueta: etiquetaElemento(e.target) }, e);
     } else if (pantallaActiva) {
       const r = e.target === cuerpo ? '' : ruta(e.target, cuerpo);
-      manejarClickElemento({ tipo: 'pantalla', pantalla: pantallaActiva, ruta: r, firma: firma(e.target) }, e);
+      manejarClickElemento({ tipo: 'pantalla', pantalla: pantallaActiva, ruta: r, firma: firma(e.target), etiqueta: etiquetaElemento(e.target) }, e);
     }
   });
 
@@ -632,7 +687,7 @@
     const cuerpo = e.button === 0 && e.target.closest('.vcuerpo');
     if (cuerpo) {
       const vi = +cuerpo.dataset.vi, el = e.target;
-      const item = el === cuerpo ? { obj: cuerpo.dataset.obj, vi } : { obj: cuerpo.dataset.obj, vi, ruta: ruta(el, cuerpo), firma: firma(el) };
+      const item = el === cuerpo ? { obj: cuerpo.dataset.obj, vi } : { obj: cuerpo.dataset.obj, vi, ruta: ruta(el, cuerpo), firma: firma(el), etiqueta: etiquetaElemento(el) };
       if (item.ruta !== undefined) manejarClickElemento(item, e);
       else seleccionar(item);
     }
@@ -788,20 +843,22 @@
 
   const lista = (pares) => h('dl', {}, pares.map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
   const donde = (x) => {
+    const elem = x.etiqueta ? `${x.etiqueta} (${x.firma})` : x.firma;
     if (esGrupo(x)) return [x.grupoNombre || 'Grupo', nombreContexto(x)].filter(Boolean).join(' · ');
-    if (esVivo(x)) return [etiquetaRuta(x.rutaApp), x.firma, nombreContexto(x)].filter(Boolean).join(' · ');
+    if (esVivo(x)) return [etiquetaRuta(x.rutaApp), elem, nombreContexto(x)].filter(Boolean).join(' · ');
     if (esPantalla(x)) {
       const dlg = x.dialogo && mapaDialogos.get(x.dialogo)?.nombre;
-      return [dlg ? `Diálogo ${dlg}` : null, x.firma, nombreContexto(x)].filter(Boolean).join(' · ');
+      return [dlg ? `Diálogo ${dlg}` : null, elem, nombreContexto(x)].filter(Boolean).join(' · ');
     }
-    return [x.vi !== undefined && nombreVariante(x.obj, x.vi), x.firma, nombreContexto(x)].filter(Boolean).join(' · ');
+    return [x.vi !== undefined && nombreVariante(x.obj, x.vi), elem, nombreContexto(x)].filter(Boolean).join(' · ');
   };
   const nota = (x, texto, etiqueta, alQuitar) => h('div', { class: 'nota' },
     h('button', { type: 'button', 'aria-label': etiqueta, title: etiqueta, onclick: alQuitar }, '×'), h('small', {}, donde(x)), texto);
 
   function bloqueRenombrarRuta(rutaStr) {
     const inp = h('input', {
-      type: 'text', value: nombreRuta(rutaStr), placeholder: 'Ej. Inicio, Facturas de compra…',
+      type: 'text', value: nombreManualRuta(rutaStr),
+      placeholder: nombresAutoRutas[rutaStr] ? `Auto: ${nombresAutoRutas[rutaStr]}` : 'Ej. Inicio, Facturas de compra…',
       'aria-label': 'Nombre legible de la ruta'
     });
     const aplicarNombre = () => {
@@ -935,7 +992,7 @@
         ...datos.grupos.map((g) => h('option', { value: g.id, selected: grupoActual?.id === g.id }, g.nombre)));
       selGrupo.addEventListener('change', () => { asignarAGrupo(sel, selGrupo.value || null); inspeccionar(); });
       partes.push(
-        h('h3', {}, `Elemento ${sel.firma}`),
+        h('h3', {}, sel.etiqueta ? `${sel.etiqueta} (${sel.firma})` : `Elemento ${sel.firma}`),
         lista([['Fuente', calculado(el, 'font-family')], ['Medida', `${Math.round(r.width / escala)} × ${Math.round(r.height / escala)} px`]]),
         h('div', { class: 'me-fila-ctrl' }, selGrupo,
           h('button', {
@@ -1098,19 +1155,20 @@
 
   /* ---------- copiar cambios ---------- */
   function informe() {
+    const elemInfo = (x) => x.firma ? ` | elemento: ${x.etiqueta ? `${x.etiqueta} ` : ''}${x.firma} [${x.ruta}]` : '';
     const linea = (x) => {
       if (esGrupo(x)) return `- Grupo "${x.grupoNombre || obtenerGrupo(x.grupoId)?.nombre || x.grupoId}" | estilo: ${nombreContexto(x)}`;
-      if (esVivo(x)) return `- App en vivo ${etiquetaRuta(x.rutaApp)} | estilo: ${nombreContexto(x)}${x.firma ? ` | elemento: ${x.firma} [${x.ruta}]` : ''}`;
+      if (esVivo(x)) return `- App en vivo ${etiquetaRuta(x.rutaApp)} | estilo: ${nombreContexto(x)}${elemInfo(x)}`;
       if (esPantalla(x)) {
         const p = mapaPantallas.get(x.pantalla);
         const d = x.dialogo && mapaDialogos.get(x.dialogo);
         const titulo = d ? `Diálogo ${x.dialogo} (${d.nombre}) en ${x.pantalla}` : `Pantalla ${x.pantalla} ${p?.nombre || ''}`;
-        return `- ${titulo} | estilo: ${nombreContexto(x)}${x.firma ? ` | elemento: ${x.firma} [${x.ruta}]` : ''}`
+        return `- ${titulo} | estilo: ${nombreContexto(x)}${elemInfo(x)}`
           + (p?.origen ? ` | origen: ${p.origen}` : '');
       }
       const orig = objetos.get(x.obj)?.origen;
       return `- ${x.obj} ${objetos.get(x.obj)?.nombre || '(objeto no cargado)'} | variante: ${x.vi === undefined ? '(objeto)' : nombreVariante(x.obj, x.vi)}`
-        + ` | estilo: ${nombreContexto(x)}${x.firma ? ` | elemento: ${x.firma} [${x.ruta}]` : ''}`
+        + ` | estilo: ${nombreContexto(x)}${elemInfo(x)}`
         + (orig ? ` | origen: ${orig}` : '');
     };
     const claveOrden = (x) => esGrupo(x) ? `3:${x.grupoId}` : esVivo(x) ? `2:${x.rutaApp}` : esPantalla(x) ? `1:${x.pantalla}:${x.dialogo || ''}` : `0:${x.obj}`;
