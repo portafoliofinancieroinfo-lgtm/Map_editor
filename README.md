@@ -67,6 +67,8 @@ Las ediciones y comentarios se guardan en el `localStorage` del navegador, con l
 
 Al seleccionar un elemento, el inspector muestra su relleno, margen y separación, qué variables CSS coinciden con su color, fondo y borde, y un botón **Copiar CSS**. También calcula el contraste WCAG AA del texto (no es posible sobre imágenes o degradados) y avisa si un control no tiene nombre accesible. Cada elemento comentado lleva un marcador numerado (solo los del estilo y tema activos); la lista **Comentarios** de la izquierda los muestra todos y, al pulsar uno, cambia a su estilo y tema y navega hasta él. Atajos: `V` Usar, `S` Seleccionar, `C` comentar, `M` selección múltiple, `?` ayuda; no actúan mientras escribe en un campo.
 
+En modo Seleccionar (o en el Catálogo, empezando sobre un objeto), mantén el clic y arrastra: el recuadro agrupa los elementos que queden enteros dentro.
+
 ### App real en modo lectura
 
 Con `url_app`, la vista App usa tu aplicación real. **De fábrica es de solo lectura:** solo pasan las consultas (GET) y los POST listados en `lectura_permite` (normalmente entrar y salir). Para permitir guardar: `"solo_lectura": false`. El bloqueo solo aplica a lo que pasa por el mapa.

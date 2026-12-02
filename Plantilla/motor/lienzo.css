@@ -162,6 +162,7 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 .panel .me-com b { max-width: none; }
 .me-com > span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .me-com small { display: block; color: var(--me-texto-2); }
+.me-recuadro { position: fixed; z-index: 40; pointer-events: none; border: 1px solid #2563EB; background: rgb(37 99 235 / .18); }
 .me-marcas { position: fixed; inset: 0; pointer-events: none; z-index: 30; overflow: hidden; }
 .me-marca {
   position: absolute; top: 0; left: 0; width: 18px; height: 18px; padding: 0; border-radius: 50%; pointer-events: auto; cursor: pointer;

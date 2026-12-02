@@ -421,6 +421,67 @@
     }
   }
 
+  /* Como en el escritorio: arrastrar dibuja un recuadro y agrupa lo que quede entero dentro; sin arrastre es un clic.
+     Con "Selección múltiple" o Ctrl/Shift se suma al grupo activo; si no, crea un grupo nuevo. */
+  function pulsar(e, cuerpo, itemDe) {
+    const doc = cuerpo.ownerDocument, destino = e.target, x0 = e.clientX, y0 = e.clientY;
+    const sumar = multiActivo || e.shiftKey || e.ctrlKey || e.metaKey;
+    let caja = null;
+    const area = (ev) => ({ left: Math.min(x0, ev.clientX), top: Math.min(y0, ev.clientY), right: Math.max(x0, ev.clientX), bottom: Math.max(y0, ev.clientY) });
+    const mover = (ev) => {
+      if (!caja && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
+      if (!caja) document.body.append(caja = h('div', { class: 'me-recuadro' }));
+      const a = area(ev), f = doc === document ? null : appFrame.getBoundingClientRect();
+      caja.style.left = `${a.left + (f ? f.left + appFrame.clientLeft : 0)}px`;
+      caja.style.top = `${a.top + (f ? f.top + appFrame.clientTop : 0)}px`;
+      caja.style.width = `${a.right - a.left}px`;
+      caja.style.height = `${a.bottom - a.top}px`;
+    };
+    const terminar = (ev) => {
+      doc.removeEventListener('pointermove', mover, true);
+      doc.removeEventListener('pointerup', terminar, true);
+      doc.removeEventListener('pointercancel', terminar, true);
+      const arrastrado = Boolean(caja);
+      caja?.remove();
+      if (ev.type === 'pointercancel') return;
+      if (!arrastrado) {
+        const item = itemDe(destino);
+        if (item.ruta === undefined) seleccionar(item);
+        else manejarClickElemento(item, e);
+        return;
+      }
+      const a = area(ev), dentro = new Set();
+      for (const el of cuerpo.querySelectorAll('*')) { // en orden de documento: el padre se ve antes que el hijo
+        if (dentro.has(el.parentElement)) { dentro.add(el); continue; }
+        const r = el.getBoundingClientRect();
+        if (r.width && r.height && r.left >= a.left && r.top >= a.top && r.right <= a.right && r.bottom <= a.bottom
+          && estiloDe(el).visibility !== 'hidden') dentro.add(el);
+      }
+      let elegidos = [...dentro].filter((el) => !dentro.has(el.parentElement));
+      // si el recuadro solo atrapó un contenedor (lista, fila), lo que se quería eran sus piezas
+      while (elegidos.length === 1) {
+        const hijos = [...elegidos[0].children].filter((el) => dentro.has(el));
+        if (!hijos.length || (hijos.length === 1 && !hijos[0].children.length)) break;
+        elegidos = hijos;
+      }
+      agrupar(elegidos.map(itemDe), sumar);
+    };
+    doc.addEventListener('pointermove', mover, true);
+    doc.addEventListener('pointerup', terminar, true);
+    doc.addEventListener('pointercancel', terminar, true);
+  }
+
+  function agrupar(items, sumar) {
+    if (!items.length) { avisar('El recuadro no encerró ningún elemento completo.'); return; }
+    const g = (sumar && obtenerGrupo(grupoActivoId)) || crearGrupo();
+    items.forEach((it) => { quitarDeTodosLosGrupos(it); g.items.push(it); });
+    guardar();
+    aplicarMarcasGrupos();
+    construirCapas();
+    seleccionar({ tipo: 'grupo', grupoId: g.id });
+    avisar(`${items.length} elemento(s) en "${g.nombre}".`);
+  }
+
   function conectarDocVivo() {
     const d = docVivo();
     if (!d || !d.body) return;
@@ -433,9 +494,7 @@
       if (e.button !== 0 || (modoApp !== 'inspeccionar' && !e.altKey)) return;
       e.preventDefault();
       e.stopPropagation();
-      const target = e.target;
-      const r = target === d.body ? '' : ruta(target, d.body);
-      manejarClickElemento({ tipo: 'vivo', rutaApp: rutaActualVivo(), ruta: r, firma: firma(target), etiqueta: etiquetaElemento(target) }, e);
+      pulsar(e, d.body, (el) => ({ tipo: 'vivo', rutaApp: rutaActualVivo(), ruta: el === d.body ? '' : ruta(el, d.body), firma: firma(el), etiqueta: etiquetaElemento(el) }));
     }, true);
 
     d.addEventListener('click', (e) => {
@@ -600,14 +659,10 @@
     if (!cuerpo) return;
     e.preventDefault();
     e.stopPropagation();
-    if (dlgCuerpo && dialogoActivo) {
-      const dlg = mapaDialogos.get(dialogoActivo);
-      const r = e.target === cuerpo ? '' : ruta(e.target, cuerpo);
-      manejarClickElemento({ tipo: 'pantalla', pantalla: dlg.pantallaId, dialogo: dialogoActivo, ruta: r, firma: firma(e.target), etiqueta: etiquetaElemento(e.target) }, e);
-    } else if (pantallaActiva) {
-      const r = e.target === cuerpo ? '' : ruta(e.target, cuerpo);
-      manejarClickElemento({ tipo: 'pantalla', pantalla: pantallaActiva, ruta: r, firma: firma(e.target), etiqueta: etiquetaElemento(e.target) }, e);
-    }
+    const dlg = dlgCuerpo && dialogoActivo ? mapaDialogos.get(dialogoActivo) : null;
+    if (!dlg && !pantallaActiva) return;
+    const donde = dlg ? { pantalla: dlg.pantallaId, dialogo: dialogoActivo } : { pantalla: pantallaActiva };
+    pulsar(e, cuerpo, (el) => ({ tipo: 'pantalla', ...donde, ruta: el === cuerpo ? '' : ruta(el, cuerpo), firma: firma(el), etiqueta: etiquetaElemento(el) }));
   });
 
   vistaApp.addEventListener('click', (e) => {
@@ -687,10 +742,9 @@
     }
     const cuerpo = e.button === 0 && e.target.closest('.vcuerpo');
     if (cuerpo) {
-      const vi = +cuerpo.dataset.vi, el = e.target;
-      const item = el === cuerpo ? { obj: cuerpo.dataset.obj, vi } : { obj: cuerpo.dataset.obj, vi, ruta: ruta(el, cuerpo), firma: firma(el), etiqueta: etiquetaElemento(el) };
-      if (item.ruta !== undefined) manejarClickElemento(item, e);
-      else seleccionar(item);
+      e.preventDefault();
+      const obj = cuerpo.dataset.obj, vi = +cuerpo.dataset.vi;
+      pulsar(e, cuerpo, (el) => (el === cuerpo ? { obj, vi } : { obj, vi, ruta: ruta(el, cuerpo), firma: firma(el), etiqueta: etiquetaElemento(el) }));
     }
   });
   lienzo.addEventListener('pointermove', (e) => {
@@ -1030,7 +1084,7 @@
       h('li', {}, 'En este panel cambie color o tamaño, o escriba un comentario.'),
       h('li', {}, 'Pulse "Copiar cambios" y pegue el texto a quien edite el código.')),
     h('p', {}, vistaActual === 'app'
-      ? 'Para varios elementos a la vez: "Selección múltiple" o Ctrl+clic. Nada de esto modifica archivos.'
+      ? 'Para varios a la vez: mantenga el clic y arrastre un recuadro, o use Ctrl+clic. Nada de esto modifica archivos.'
       : 'Arrastre el fondo para moverse y use la rueda para acercar. Nada de esto modifica archivos.')
   ];
 
@@ -1099,7 +1153,7 @@
         })),
         caja, h('button', { type: 'button', class: 'principal', onclick: agregar }, 'Comentar grupo')
       ];
-      inspector.replaceChildren(...partes.filter(Boolean));
+      inspector.replaceChildren(...partes.flat().filter(Boolean));
       return;
     }
 
