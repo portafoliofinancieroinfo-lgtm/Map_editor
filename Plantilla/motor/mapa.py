@@ -95,13 +95,12 @@ def es_enlace(ruta):
     return os.path.islink(ruta) or os.path.normcase(os.path.realpath(ruta)) != os.path.normcase(real)
 
 
-def archivos_interfaz(mapa, config):
-    """{ruta relativa con "/": Path} de los .css y componentes del proyecto anfitrión."""
+def recorrer(mapa, config):
+    """(ruta relativa con "/", Path) de cada archivo del anfitrión, sin carpetas omitidas ni ignorados."""
     raiz = (mapa / config["raiz"]).resolve()
     if not raiz.is_dir():
         raise Fallo("La raíz del proyecto no existe: %s" % raiz)
     ignorado = lambda rel: any(fnmatch.fnmatchcase(rel, p) for p in config["ignorar"])
-    salida = {}
     for carpeta, subcarpetas, nombres in os.walk(str(raiz)):
         subcarpetas[:] = [
             d for d in subcarpetas
@@ -113,11 +112,16 @@ def archivos_interfaz(mapa, config):
         for nombre in nombres:
             ruta = Path(carpeta, nombre)
             rel = ruta.relative_to(raiz).as_posix()
-            if (not nombre.startswith(".") and ruta.suffix.lower() in COMPONENTES + (".css",)
-                    and not es_enlace(str(ruta)) and ruta.is_file() and not ignorado(rel)
+            if (not nombre.startswith(".") and not es_enlace(str(ruta)) and ruta.is_file() and not ignorado(rel)
                     # nombres no representables en UTF-8 (posible en Linux) no caben en el mapa
                     and rel.encode("utf-8", "ignore").decode("utf-8") == rel):
-                salida[rel] = ruta
+                yield rel, ruta
+
+
+def archivos_interfaz(mapa, config):
+    """{ruta relativa con "/": Path} de los .css y componentes del proyecto anfitrión."""
+    raiz = (mapa / config["raiz"]).resolve()
+    salida = {rel: ruta for rel, ruta in recorrer(mapa, config) if ruta.suffix.lower() in COMPONENTES + (".css",)}
     for rel in config["tokens"] or []:
         ruta = raiz / rel
         if not relativa_segura(rel) or not rel.lower().endswith(".css") or raiz not in ruta.resolve().parents:
@@ -343,6 +347,267 @@ def origen_de(objeto):
     return posixpath.normpath(o) if isinstance(o, str) and o else None
 
 
+# ---------------------------------------------------------------- archivos compartidos entre apps
+
+CODIGO = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
+IMPORTABLES = CODIGO + (".vue", ".svelte", ".css")
+TEXTO_O_COMENTARIO = re.compile(
+    r"""("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|//[^\n]*|/\*.*?\*/""", re.S)
+DESDE = re.compile(r"""\b(import|export)\b((?:(?!\b(?:import|export)\b)[\w$*{}\s,])*?)\bfrom\s*['"]([^'"\n]+)['"]""")
+SUELTO = re.compile(r"""\bimport\s*['"]([^'"\n]+)['"]|\b(?:import|require)\s*\(\s*['"`]([^'"`$\n]+)['"`]""")
+CSS_IMPORT = re.compile(r"""@import\s+(?:url\(\s*)?['"]?([^'")\s;]+)""")
+DECLARA = r"\bexport\s+(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:function\b\s*\*?|class|const|let|var|type|interface|enum)\s*%s(?![\w$])"
+
+
+def sin_comentarios(ruta):
+    texto = ruta.read_bytes().decode("utf-8-sig", "replace")
+    if ruta.suffix.lower() == ".css":  # en CSS "//" no es comentario
+        return re.sub(r"/\*.*?\*/", "", texto, flags=re.S)
+    return TEXTO_O_COMENTARIO.sub(lambda m: m[1] or " ", texto)
+
+
+def pares_de(clausula):
+    """[(nombre original, nombre visible)] de una cláusula import/export; None si arrastra todo."""
+    llaves = re.search(r"\{(.*)\}", clausula, re.S)
+    resto = re.sub(r"^\s*type\b|\{.*\}", "", clausula, flags=re.S).strip(" ,\r\n\t")
+    if "*" in resto:
+        return None
+    pares = [("default", resto)] if resto else []
+    for trozo in (llaves[1].split(",") if llaves else []):
+        partes = re.split(r"\s+as\s+", re.sub(r"^type\s+(?!as\b)", "", trozo.strip()))
+        if partes[0]:
+            pares.append((partes[0], partes[-1]))
+    return pares or None
+
+
+def importaciones(ruta):
+    """[(especificador, nombres pedidos o None = todo)]."""
+    texto = sin_comentarios(ruta)
+    tipo = ruta.suffix.lower()
+    salida = []
+    if tipo != ".css":
+        for _, clausula, spec in DESDE.findall(texto):
+            pares = pares_de(clausula)
+            salida.append((spec, pares and [p[0] for p in pares]))
+        salida += [(a or b, None) for a, b in SUELTO.findall(texto)]
+    if tipo not in CODIGO:
+        salida += [(spec, None) for spec in CSS_IMPORT.findall(texto)]
+    return salida
+
+
+def es_barril(ruta):
+    """index.* de código que solo reexporta."""
+    if ruta.stem.lower() != "index" or ruta.suffix.lower() not in CODIGO:
+        return False
+    texto = sin_comentarios(ruta)
+    resto = re.sub(r"""\bexport\b[\w$*{}\s,]*?\bfrom\s*['"][^'"\n]+['"]|['"]use \w+['"]|;""", "", texto)
+    return bool(DESDE.search(texto)) and not resto.strip()
+
+
+def leer_json_laxo(ruta):
+    """package.json o tsconfig (comentarios y comas finales); {} con aviso si no se entiende."""
+    try:
+        texto = TEXTO_O_COMENTARIO.sub(lambda m: m[1] or " ", ruta.read_bytes().decode("utf-8-sig"))
+        datos = json.loads(re.sub(r'("(?:\\.|[^"\\])*")|,(?=\s*[}\]])', lambda m: m[1] or "", texto))
+        if isinstance(datos, dict):
+            return datos
+    except (ValueError, RecursionError):
+        pass
+    print("aviso: JSON ilegible: %s" % ruta)
+    return {}
+
+
+def alias_de(carpeta, configs):
+    """[(patrón, destino relativo a la raíz)] de compilerOptions.paths, del prefijo más largo al más corto."""
+    salida = []
+    for ruta in configs:  # shortcut: no sigue "extends"; añadirlo si un proyecto declara ahí sus paths
+        opciones = leer_json_laxo(ruta).get("compilerOptions")
+        if not isinstance(opciones, dict) or not isinstance(opciones.get("paths"), dict):
+            continue
+        base = posixpath.join(carpeta, str(opciones.get("baseUrl") or "."))
+        for patron, destinos in opciones["paths"].items():
+            if isinstance(destinos, list):
+                salida += [(patron, posixpath.join(base, d)) for d in destinos if isinstance(d, str)]
+    return sorted(salida, key=lambda a: -len(a[0].split("*")[0]))
+
+
+def resolver(desde, spec, alias, todos):
+    """Ruta relativa a la raíz del archivo importado, o None (paquete externo o inexistente)."""
+    spec = spec.split("?")[0]
+    relativa = posixpath.join(posixpath.dirname(desde), spec)
+    bases = []
+    if spec.startswith("."):
+        bases.append(relativa)
+    else:
+        for patron, destino in alias:
+            antes, estrella, despues = patron.partition("*")
+            if estrella and len(spec) >= len(antes + despues) and spec.startswith(antes) and spec.endswith(despues):
+                bases.append(destino.replace("*", spec[len(antes):len(spec) - len(despues)]))
+            elif spec == patron:
+                bases.append(destino)
+        if desde.lower().endswith(".css"):  # en CSS "tokens.css" es relativo
+            bases.append(relativa)
+    for base in map(posixpath.normpath, bases):
+        candidatos = [base] + [base + e for e in IMPORTABLES]
+        candidatos += [posixpath.normpath(posixpath.join(base, "index" + e)) for e in IMPORTABLES]
+        for c in candidatos:
+            if c in todos:
+                return c
+    return None
+
+
+def compartidos(mapa, config, interfaz):
+    """Datos de motor/compartidos.js: apps (carpetas con package.json) y quién usa cada archivo compartido."""
+    todos, paquetes, tsconfigs = dict(interfaz), {}, {}
+    for rel, ruta in recorrer(mapa, config):
+        carpeta = posixpath.dirname(rel) or "."
+        if ruta.name == "package.json":
+            paquetes[carpeta] = ruta
+        elif fnmatch.fnmatchcase(ruta.name, "tsconfig*.json"):
+            tsconfigs.setdefault(carpeta, []).append(ruta)
+        elif ruta.suffix.lower() in IMPORTABLES:
+            todos[rel] = ruta
+    alias = {a: alias_de(a, sorted(tsconfigs.get(a, []))) for a in paquetes}
+
+    def duena(rel):
+        """App más profunda que contiene el archivo, o None."""
+        while rel:
+            rel = posixpath.dirname(rel)
+            if (rel or ".") in paquetes:
+                return rel or "."
+        return None
+
+    def destino_de(rel, spec, de):
+        """Fuera de toda app valen los alias de la app consumidora (de)."""
+        return resolver(rel, spec, alias.get(duena(rel) or de, []), todos)
+
+    def declara(rel, nombre, de, vistos):
+        if rel in vistos:
+            return False
+        vistos.add(rel)
+        texto = sin_comentarios(todos[rel])
+        if re.search(DECLARA % re.escape(nombre), texto):
+            return True
+        for llaves in re.findall(r"\bexport\b\s*(?:type\s*)?(\{[^}]*\})", texto):
+            if nombre in [p[1] for p in pares_de(llaves) or []]:
+                return True
+        for verbo, clausula, spec in DESDE.findall(texto):
+            if verbo == "export" and clausula.strip() == "*":
+                destino = destino_de(rel, spec, de)
+                if destino and declara(destino, nombre, de, vistos):
+                    return True
+        return False
+
+    def finales(rel, nombres, de, vistos):
+        """Archivos que aportan los nombres pedidos (None = todos), atravesando barriles index."""
+        ruta = todos[rel]
+        if ruta.stem.lower() != "index" or ruta.suffix.lower() not in CODIGO or (nombres is None and not es_barril(ruta)):
+            return {rel}
+        reexportes, estrellas = {}, []
+        for verbo, clausula, spec in DESDE.findall(sin_comentarios(ruta)):
+            destino = destino_de(rel, spec, de) if verbo == "export" else None
+            if not destino:
+                continue
+            espacio = re.search(r"\*\s*as\s+([\w$]+)", clausula)
+            if espacio:
+                reexportes[espacio[1]] = (destino, None)
+            elif clausula.strip() == "*":
+                estrellas.append(destino)
+            else:
+                reexportes.update({visible: (destino, [original]) for original, visible in pares_de(clausula) or []})
+        salida, pedidos = set(), []
+        if nombres is None:
+            pedidos = list(reexportes.values()) + [(d, None) for d in estrellas]
+        for n in nombres or []:
+            if n in reexportes:
+                pedidos.append(reexportes[n])
+                continue
+            declaran = [d for d in estrellas if declara(d, n, de, set())]
+            if declaran:
+                pedidos += [(d, [n]) for d in declaran]
+            elif estrellas and not declara(rel, n, de, set()):
+                pedidos += [(d, None) for d in estrellas]
+            else:
+                salida.add(rel)
+        for destino, pide in pedidos:
+            clave = (destino, tuple(pide) if pide is not None else None)
+            if clave not in vistos:
+                vistos.add(clave)
+                salida |= finales(destino, pide, de, vistos)
+        return salida
+
+    cache = {}
+
+    def dependencias(rel, de):
+        clave = (rel, duena(rel) or de)
+        if clave not in cache:
+            salida = set()
+            for spec, nombres in importaciones(todos[rel]):
+                destino = destino_de(rel, spec, de)
+                if destino:
+                    salida |= finales(destino, nombres, de, set())
+            cache[clave] = salida - {rel}
+        return cache[clave]
+
+    def elegible(rel):
+        bajo = "/" + rel.lower()
+        return (bajo.endswith(COMPONENTES + (".css", ".ts")) and not bajo.endswith(".d.ts")
+                and not re.search(r"\.(test|spec)\.[^/]+$|/__tests__/", bajo) and not es_barril(todos[rel]))
+
+    def biblioteca(rel):
+        """Carpeta más alta que contiene a rel y no contiene ninguna app; None si no hay."""
+        partes = rel.split("/")[:-1]
+        for i in range(1, len(partes) + 1):
+            carpeta = "/".join(partes[:i])
+            if not any(a == carpeta or a.startswith(carpeta + "/") for a in paquetes):
+                return carpeta
+        return None
+
+    propios = {}
+    for rel in sorted(todos):
+        propios.setdefault(duena(rel), []).append(rel)
+    elementos, bibliotecas, usos = set(), set(), {}
+    for app in sorted(paquetes):
+        directo, via, pendientes, vistos = {}, {}, [], set()
+        for rel in propios.get(app, []):
+            for d in dependencias(rel, app):
+                directo.setdefault(d, set()).add(rel)
+                if duena(d) != app:
+                    pendientes.append(d)
+        while pendientes:
+            rel = pendientes.pop()
+            if rel in vistos:
+                continue
+            vistos.add(rel)
+            elementos.add(rel)
+            if duena(rel) in (None, "."):
+                bibliotecas.add(biblioteca(rel))
+            for d in dependencias(rel, app):
+                via.setdefault(d, set()).add(rel)
+                if duena(d) != app:
+                    pendientes.append(d)
+        usos[app] = (directo, via)
+    elementos.update(r for r in todos if any(b and r.startswith(b + "/") for b in bibliotecas))
+
+    raiz = (mapa / config["raiz"]).resolve()
+    nombres = {a: str(leer_json_laxo(paquetes[a]).get("name") or (raiz / a).name) for a in sorted(paquetes)}
+    genericas = {"react", "ui", "go", "web", "frontend", "front", "client", "app", "src", "apps"}
+    originales = list(nombres.values())
+    for a, n in list(nombres.items()):
+        if n.lower() in genericas or originales.count(n) > 1:
+            # "Apps/Contable/Go/Ui/React" se reconoce por "Contable", no por el nombre del andamiaje
+            nombres[a] = next((p for p in reversed(a.split("/")) if p.lower() not in genericas), a)
+    return {
+        "apps": [{"id": a, "nombre": n} for a, n in nombres.items()],
+        "elementos": [
+            {"origen": e, "nombre": posixpath.splitext(posixpath.basename(e))[0],
+             "usos": {a: {"directo": sorted(d.get(e, ())), "via": sorted(v.get(e, ()))}
+                      for a, (d, v) in usos.items() if e in d or e in v}}
+            for e in sorted(elementos) if elegible(e)
+        ],
+    }
+
+
 # ---------------------------------------------------------------- comandos
 
 def ficha(tipo, rel, nombre, cuerpo, variante):
@@ -479,6 +744,10 @@ def actualizar(mapa):
     index = re.sub(r'(<html\b[^>]*?\sdata-proyecto=)"[^"]*"', lambda m: '%s"%s"' % (m[1], nombre), index, count=1)
     escribir(motor / "index.html", index)
 
+    escribir(motor / "compartidos.js",
+             "// Generado por mapa.py: no editar, se sobrescribe.\nwindow.MAPA_COMPARTIDOS = %s;\n"
+             % json.dumps(compartidos(mapa, config, archivos), ensure_ascii=False, separators=(",", ":")))
+
     if not (motor / "estado.json").exists():
         escribir(motor / "estado.json", a_json({"archivos": foto(archivos)}))
     print("actualizar: %d CSS con tokens, %d componentes pendientes, %d pantallas"
@@ -489,8 +758,18 @@ def actualizar(mapa):
 def validar(mapa):
     errores_obj, avisos_obj, objetos = revisar_modulos(mapa, modulos(mapa))
     errores_pan, avisos_pan, regs_pan = revisar_pantallas(mapa, pantallas(mapa))
+    avisos_comp = []
+    comp_js = mapa / "motor" / "compartidos.js"
+    if comp_js.exists():
+        try:
+            crudo = leer(comp_js).split("window.MAPA_COMPARTIDOS = ", 1)[1].rstrip().rstrip(";")
+            for elem in json.loads(crudo).get("elementos", []):
+                if not elem.get("usos"):
+                    avisos_comp.append("compartidos: sin uso en ninguna app: %s" % elem["origen"])
+        except (IndexError, ValueError, KeyError, TypeError):
+            pass
     errores = errores_obj + errores_pan
-    avisos = avisos_obj + avisos_pan
+    avisos = avisos_obj + avisos_pan + avisos_comp
     for a in avisos:
         print("aviso: " + a)
     for e in errores:

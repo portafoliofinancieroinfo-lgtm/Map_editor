@@ -42,7 +42,7 @@ Desde la raíz de tu proyecto:
 | Comando | Qué hace |
 | --- | --- |
 | `python Map_editor/motor/mapa.py` | `actualizar`, `validar` y `cambios`, con un resumen |
-| `python Map_editor/motor/mapa.py actualizar` | Detecta tokens y componentes, regenera `auto-*.js` y enlaza CSS, objetos y pantallas en `motor/index.html` |
+| `python Map_editor/motor/mapa.py actualizar` | Detecta tokens y componentes, regenera `auto-*.js` y enlaza CSS, objetos y pantallas en `motor/index.html`. También genera `motor/compartidos.js`: qué archivos de interfaz comparten las apps (carpetas con `package.json`) y quién usa cada uno |
 | `python Map_editor/motor/mapa.py validar` | Revisa `objetos/*.js` y `pantallas/*.js`. Sale con 1 si hay errores; un `origen` inexistente es solo un aviso |
 | `python Map_editor/motor/mapa.py cambios` | Lista archivos de interfaz nuevos, modificados o borrados y los objetos/pantallas afectados. Sale con 0 sin cambios y 1 con cambios |
 | `python Map_editor/motor/mapa.py revisado` | Da por vistos los cambios: guarda la foto actual en `motor/estado.json` |
@@ -54,6 +54,7 @@ Si un comando no puede ejecutarse (por ejemplo, falta un marcador en `motor/inde
 
 1. **Alterna entre `App` y `Catálogo`.**
    - **`App`** muestra la recreación interactiva completa de tu aplicación: entra a los módulos haciendo clic en el menú lateral o en botones, cambia de pestañas, prueba estados (con datos / vacío) y abre diálogos modales. Puedes probarla en **Escritorio**, **Tablet** o **Móvil**.
+   - **`Grupos`** muestra completas las piezas que comparten varias apps y cómo se reparten entre ellas (tabla y filtro por app). Los datos salen de `python motor/mapa.py actualizar`.
    - **`Catálogo`** muestra el lienzo infinito con todos tus objetos y variantes lado a lado. La rueda acerca y aleja; arrastra el fondo (o espacio y arrastrar) para desplazarte; **Ajustar** encuadra todo.
 2. **Compara estilos y temas.** Elige un estilo en el selector (`Actual`, `A`, `B`) y cambia entre modo claro y oscuro: tanto el catálogo como la app completa reaccionan al instante usando las variables CSS.
 3. **Inspecciona y prueba cambios.** El **clic izquierdo** usa la app (y suelta la selección); el **clic derecho** elige un elemento para editarlo o comentarlo. Edita en el inspector su color, fondo, borde, radio o tamaño de letra. Vaciar el campo quita la edición. Cada edición vale para ese estilo y tema, y **no modifica ningún archivo**.
@@ -65,7 +66,7 @@ Las ediciones y comentarios se guardan en el `localStorage` del navegador, con l
 
 ### Inspección, accesibilidad, comentarios y atajos
 
-Al seleccionar un elemento, el inspector muestra su relleno, margen y separación, qué variables CSS coinciden con su color, fondo y borde, y un botón **Copiar CSS**. También calcula el contraste WCAG AA del texto (no es posible sobre imágenes o degradados) y avisa si un control no tiene nombre accesible. Cada elemento comentado lleva un marcador numerado (solo los del estilo y tema activos); la lista **Comentarios** de la izquierda los muestra todos y, al pulsar uno, cambia a su estilo y tema y navega hasta él. Atajos: `C` comentar, `M` selección múltiple, `?` ayuda; no actúan mientras escribe en un campo.
+Al seleccionar un elemento, el inspector muestra su relleno, margen y separación, qué variables CSS coinciden con su color, fondo y borde, y un botón **Copiar CSS**. También calcula el contraste WCAG AA del texto (no es posible sobre imágenes o degradados) y avisa si un control no tiene nombre accesible. Cada elemento comentado lleva un marcador numerado (solo los del estilo y tema activos); la lista **Comentarios** de la izquierda los muestra todos y, al pulsar uno, cambia a su estilo y tema y navega hasta él. Atajos: `C` comentar, `?` ayuda, `Ctrl+clic derecho` para añadir al grupo; no actúan mientras escribe en un campo.
 
 Arrastra con el botón derecho (o con el izquierdo desde el margen que rodea la app): el recuadro agrupa los elementos que queden enteros dentro.
 
@@ -89,6 +90,7 @@ El ejecutable debe estar dentro del proyecto.
 - **Tokens como variables CSS.** Define colores, radios y fuentes como propiedades personalizadas. El mapa detecta los `.css` que tengan tres o más y los carga, así que sus fichas y pantallas usan tus valores.
 - **Tema por atributo.** El mapa pone `data-theme="light"` o `data-theme="dark"` en `<html>`, y además la clase `dark` cuando es oscuro.
 - **Un componente por archivo.** La detección crea una ficha por archivo (`.jsx`, `.tsx`, `.vue`, `.svelte`, `.html`) y los cambios se rastrean por archivo.
+- **Sin grupos compartidos huérfanos ni catálogos sueltos.** Todo objeto del **Catálogo** va dentro de un grupo (`MAPA.modulo`), cada pieza en **Grupos** (`motor/compartidos.js`) debe usarse en al menos 1 app, y las webs independientes que no comparten UI con las apps van en `"ignorar"` de `motor/mapa.json`.
 - **`cambios` antes de cada commit.** Sirve como freno en un hook o en CI. Cuando hayas puesto el mapa al día, ejecuta `python Map_editor/motor/mapa.py revisado` e incluye `Map_editor/motor/estado.json` en el commit.
 
 ### Lo que el mapa hace por tu app

@@ -27,6 +27,9 @@
   const plano = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const avisar = (t) => { $('aviso').textContent = t; };
 
+  const vistaGrupos = h('section', { id: 'vistaGrupos', hidden: true, 'aria-label': 'Cosas compartidas entre apps' });
+  lienzo.after(vistaGrupos);
+
   /* ---------- datos ---------- */
   const modulos = ((window.MAPA && window.MAPA.modulos) || []).filter(Boolean)
     .sort((a, b) => String(a.id).localeCompare(String(b.id)));
@@ -44,7 +47,7 @@
     (p.dialogos || []).forEach((d) => mapaDialogos.set(String(d.id), { ...d, pantallaId: pid }));
   });
 
-  const datos = { comentarios: [], ediciones: [], grupos: [], nombresRutas: {}, verMarcas: true };
+  const datos = { comentarios: [], ediciones: [], grupos: [], nombresRutas: {} };
   try {
     const crudo = localStorage.getItem(CLAVE);
     if (crudo) {
@@ -53,7 +56,6 @@
         Object.assign(datos, parsed);
         if (!Array.isArray(datos.grupos)) datos.grupos = [];
         if (!datos.nombresRutas || typeof datos.nombresRutas !== 'object') datos.nombresRutas = {};
-        if (typeof datos.verMarcas !== 'boolean') datos.verMarcas = true;
       } catch {
         localStorage.setItem(CLAVE + '-danado', crudo);
         avisar('Datos guardados ilegibles; se conservó una copia.');
@@ -129,10 +131,10 @@
   datos.grupos.forEach((g) => (g.items || []).forEach((it) => { if (esVivo(it) && it.rutaApp) rutasVisitadas.add(it.rutaApp); }));
   Object.keys(datos.nombresRutas || {}).forEach((r) => rutasVisitadas.add(r));
 
-  let vistaActual = datos.vista && (datos.vista === 'app' || datos.vista === 'catalogo')
+  const VISTAS = ['app', 'grupos', 'catalogo'];
+  let vistaActual = VISTAS.includes(datos.vista)
     ? datos.vista
     : (pantallas.length ? 'app' : 'catalogo');
-  let multiActivo = false;
   let grupoActivoId = datos.grupos[0]?.id || null;
   let seqGrupo = 0;
 
@@ -251,7 +253,6 @@
   }
 
   function cssMarcasGrupos() {
-    if (!datos.verMarcas) return '';
     return datos.grupos.map((g) =>
       `[data-me-grupo="${g.id}"]{outline:2px solid ${g.color} !important;outline-offset:1px !important;}`
     ).join('\n');
@@ -295,6 +296,85 @@
     const id = cuerpo.dataset.obj, vi = +cuerpo.dataset.vi;
     cuerpo.innerHTML = objetos.get(id).variantes[vi].html || ''; // html de objetos/*.js: código propio
     aplicarEdiciones(cuerpo, (e) => !esPantalla(e) && !esVivo(e) && e.obj === id && e.vi === vi);
+  }
+
+  /* ---------- vista Grupos: lo que comparten las apps (motor/compartidos.js, lo genera mapa.py) ---------- */
+  const compartidos = () => window.MAPA_COMPARTIDOS || { apps: [], elementos: [] };
+  const dibujos = (origen) => [...objetos.values()].filter((o) => o.origen === origen);
+  const nombreComp = (el) => dibujos(el.origen).map((o) => o.nombre).join(' / ') || el.nombre;
+  const archivo = (r) => r.split('/').pop();
+  const idComp = (origen) => 'me-comp-' + origen.replace(/[^\w-]+/g, '-');
+
+  function usoDe(el, app) {
+    const u = el.usos[app.id];
+    if (u?.directo?.length) return { corto: `● ${u.directo.length}`, largo: `directo en ${u.directo.length} archivo(s)`, archivos: u.directo };
+    if (u?.via?.length) return { corto: '○ indirecto', largo: `indirecto, a través de ${u.via.map(archivo).join(', ')}`, archivos: [] };
+    return null;
+  }
+
+  function tablaReparto(apps, elementos) {
+    return h('table', { class: 'me-reparto' },
+      h('caption', {}, '● lo importa directamente (número de archivos) · ○ le llega por otra pieza compartida · — no lo usa'),
+      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Compartido'), apps.map((a) => h('th', { scope: 'col' }, a.nombre)))),
+      h('tbody', {}, elementos.map((el) => h('tr', {},
+        h('th', { scope: 'row' }, h('a', { href: '#' + idComp(el.origen) }, nombreComp(el)), h('small', {}, archivo(el.origen))),
+        apps.map((a) => { const u = usoDe(el, a); return h('td', { title: u?.largo || 'no lo usa', 'aria-label': u?.largo || 'no lo usa' }, u?.corto || '—'); })))));
+  }
+
+  function fichaCompartida(el, apps) {
+    const objs = dibujos(el.origen);
+    const marcos = objs.map((o) => h('div', { class: 'marco' }, (o.variantes || []).map((v, vi) => {
+      const cuerpo = h('div', { class: 'vcuerpo', 'data-obj': o.id, 'data-vi': vi });
+      cuerpo.dataset.obj = String(o.id);
+      pintarVariante(cuerpo);
+      return h('div', { class: 'variante' }, h('small', {}, nombreVariante(String(o.id), vi)), cuerpo);
+    })));
+    return h('article', { class: 'me-comp', id: idComp(el.origen) },
+      h('header', {}, h('h3', {}, nombreComp(el)), h('code', {}, el.origen),
+        objs.map((o) => h('button', {
+          type: 'button',
+          onclick: () => { cambiarVista('catalogo'); seleccionar({ obj: String(o.id) }); centrar(String(o.id)); }
+        }, `Abrir ${o.id} en el catálogo`))),
+      h('ul', {}, apps.map((a) => {
+        const u = usoDe(el, a);
+        return h('li', {}, h('strong', {}, a.nombre), ': ', u ? u.largo : 'no lo usa',
+          u?.archivos.length ? h('details', {}, h('summary', {}, 'Ver archivos'), u.archivos.map((r) => h('code', {}, r))) : null);
+      })),
+      marcos.length ? marcos : h('p', {}, 'Sin dibujo en el catálogo (lógica sin parte visual o pendiente de dibujar).'));
+  }
+
+  function pintarGrupos() {
+    const { apps, elementos } = compartidos();
+    if (!elementos.length) {
+      vistaGrupos.replaceChildren(h('p', {}, window.MAPA_COMPARTIDOS
+        ? 'No se detectó nada compartido entre las apps de este proyecto.'
+        : 'Falta motor/compartidos.js: ejecute "python motor/mapa.py actualizar" y recargue.'));
+      return;
+    }
+    const app = apps.find((a) => a.id === datos.appGrupos);
+    const visibles = app ? elementos.filter((el) => usoDe(el, app)) : elementos;
+    const filtro = (id, texto) => h('button', {
+      type: 'button', class: (app?.id || '') === id && 'principal', 'aria-pressed': String((app?.id || '') === id),
+      onclick: () => { datos.appGrupos = id; guardar(); pintarGrupos(); construirCapas(); }
+    }, texto);
+    vistaGrupos.replaceChildren(
+      h('h2', {}, 'Lo que comparten las apps y cómo se reparte'),
+      h('div', { class: 'me-filtro', role: 'group', 'aria-label': 'Filtrar por app' },
+        filtro('', `Todo (${elementos.length})`),
+        apps.map((a) => filtro(a.id, `${a.nombre} (${elementos.filter((el) => usoDe(el, a)).length})`))),
+      visibles.length
+        ? h('div', { class: 'me-tabla' }, tablaReparto(app ? [app] : apps, visibles))
+        : h('p', {}, `${app.nombre} no usa nada compartido.`),
+      ...visibles.map((el) => fichaCompartida(el, app ? [app] : apps)));
+  }
+
+  function capasGrupos() {
+    const app = compartidos().apps.find((a) => a.id === datos.appGrupos);
+    return h('details', { open: true }, h('summary', {}, 'Compartidos'),
+      compartidos().elementos.filter((el) => !app || usoDe(el, app)).map((el) => h('button', {
+        type: 'button', class: 'capas-obj', 'data-busca': plano(`${nombreComp(el)} ${el.origen}`), title: el.origen,
+        onclick: () => document.getElementById(idComp(el.origen))?.scrollIntoView({ block: 'start' })
+      }, h('span', {}, nombreComp(el)))));
   }
 
   /* ---------- lienzo (Catálogo) ---------- */
@@ -363,7 +443,6 @@
     const auto = detectarNombreRutaUI(d);
     if (auto && nombresAutoRutas[r] !== auto) {
       nombresAutoRutas[r] = auto;
-      $('rutaApp').textContent = etiquetaRuta(r);
       if (vistaActual === 'app') {
         construirCapas();
         if (esVivo(sel) && sel.rutaApp === r) inspeccionar();
@@ -376,7 +455,6 @@
     const r = rutaActualVivo();
     const auto = detectarNombreRutaUI(docVivo());
     if (auto) nombresAutoRutas[r] = auto;
-    $('rutaApp').textContent = etiquetaRuta(r);
     if (r !== ultimaRutaViva || forzar) {
       ultimaRutaViva = r;
       rutasVisitadas.add(r);
@@ -432,7 +510,7 @@
   }
 
   function elegir(e, zonas) {
-    const destino = e.target, sumar = multiActivo || e.shiftKey || e.ctrlKey || e.metaKey;
+    const destino = e.target, sumar = e.shiftKey || e.ctrlKey || e.metaKey;
     pulsar(e, zonas, sumar, () => {
       const item = zonas.find((z) => z.cuerpo.contains(destino))?.itemDe(destino);
       if (!sumar) soltarSeleccion();
@@ -768,7 +846,7 @@
   lienzo.addEventListener('scroll', () => { lienzo.scrollTop = lienzo.scrollLeft = 0; });
 
   for (const tipo of ['click', 'auxclick', 'dblclick', 'submit', 'mousedown', 'dragstart', 'keydown']) {
-    mundo.addEventListener(tipo, (e) => {
+    for (const zona of [mundo, vistaGrupos]) zona.addEventListener(tipo, (e) => {
       if (!e.target.closest('.vcuerpo') || (tipo === 'keydown' && e.key !== 'Enter')) return;
       e.preventDefault();
       e.stopPropagation();
@@ -805,7 +883,7 @@
           ? n.dataset.ruta === sel.rutaApp
           : esPantalla(sel)
             ? (sel.dialogo ? n.dataset.dlg === sel.dialogo : n.dataset.pan === sel.pantalla)
-            : n.dataset.obj === sel?.obj;
+            : Boolean(sel?.obj) && n.dataset.obj === sel.obj;
       n.classList.toggle(n.classList.contains('tarjeta') ? 'activa' : 'activo', Boolean(activo));
     });
     aplicarMarcasGrupos();
@@ -1069,7 +1147,6 @@
       if (val) datos.nombresRutas[rutaStr] = val;
       else delete datos.nombresRutas[rutaStr];
       guardar();
-      if (appEnVivo && rutaActualVivo() === rutaStr) $('rutaApp').textContent = etiquetaRuta(rutaStr);
       construirCapas();
       inspeccionar();
     };
@@ -1093,7 +1170,10 @@
 
   function inspeccionar() {
     if (!sel) {
-      inspector.replaceChildren(...pasos());
+      inspector.replaceChildren(...(vistaActual === 'grupos'
+        ? [h('h2', {}, 'Grupos'), h('p', {}, 'Cada ficha muestra una pieza compartida completa y qué apps la usan. Filtre por app para ver solo lo que le llega.'),
+          h('p', {}, 'Para cambiarla o comentarla, ábrala en el catálogo.')]
+        : pasos()));
       return;
     }
 
@@ -1121,8 +1201,10 @@
           h('button', {
             type: 'button',
             onclick: () => {
-              if (!confirm(`¿Borrar el grupo "${g.nombre}"?`)) return;
+              const n = datos.comentarios.filter((c) => c.grupoId === g.id).length;
+              if (!confirm(`¿Borrar el grupo "${g.nombre}"${n ? ` y sus ${n} comentario(s)` : ''}?`)) return;
               datos.grupos = datos.grupos.filter((x) => x.id !== g.id);
+              datos.comentarios = datos.comentarios.filter((c) => c.grupoId !== g.id);
               if (grupoActivoId === g.id) grupoActivoId = datos.grupos[0]?.id || null;
               guardar();
               aplicarMarcasGrupos();
@@ -1316,8 +1398,14 @@
     if (c.estilo !== estilo() || c.tema !== tema()) cambiarApariencia(c.estilo, c.tema);
     const s = destino(c);
     if (esGrupo(c)) {
-      if (obtenerGrupo(c.grupoId)) seleccionar(s);
-      else avisar('El grupo de ese comentario ya no existe.');
+      const perdido = !obtenerGrupo(c.grupoId);
+      if (perdido) { // comentario huérfano: se rehace su grupo para poder leerlo, completarlo o borrarlo
+        datos.grupos.push({ id: c.grupoId, nombre: c.grupoNombre || 'Grupo recuperado', color: COLORES_GRUPO[0], items: [] });
+        guardar();
+        construirCapas();
+      }
+      seleccionar(s);
+      if (perdido) avisar('Grupo recuperado sin sus elementos: añádalos con Ctrl+clic derecho.');
       return;
     }
     const vistaDestino = esVivo(c) || esPantalla(c) ? 'app' : 'catalogo';
@@ -1365,7 +1453,7 @@
   const ATAJOS = [
     ['Clic izquierdo', 'Usar la app y soltar la selección'], ['Clic derecho', 'Elegir y comentar; arrastrando, recuadro'],
     ['C', 'Comentar lo seleccionado'],
-    ['M', 'Activar o desactivar la selección múltiple'], ['?', 'Ver esta ayuda'], ['Esc', 'Quitar la selección o cerrar']
+    ['Ctrl+clic derecho', 'Añadir o quitar del grupo'], ['?', 'Ver esta ayuda'], ['Esc', 'Quitar la selección o cerrar']
   ];
   const ayuda = h('dialog', { 'aria-label': 'Atajos de teclado' },
     h('h2', {}, 'Atajos de teclado'),
@@ -1383,10 +1471,7 @@
     if (origen.isContentEditable || origen.closest?.(CAMPOS)) return;
     if (origen.ownerDocument?.querySelector('dialog[open], [aria-modal="true"]')) return; // modal de la app
     const tecla = e.key.toLowerCase();
-    if (tecla === 'm') {
-      alternarMulti();
-      avisar(multiActivo ? 'Selección múltiple activada.' : 'Selección múltiple desactivada.');
-    } else if (tecla === 'c') {
+    if (tecla === 'c') {
       if (!sel || !enfocarComentario()) avisar('Seleccione primero lo que quiere comentar.');
     } else if (tecla === '?') { window.focus(); ayuda.showModal(); }
     else return;
@@ -1416,8 +1501,10 @@
   }
 
   function construirCapas() {
-    const bloques = [seccionGrupos(), h('details', { id: 'me-comentarios', open: true })];
-    if (vistaActual === 'app' && appEnVivo) {
+    const bloques = [vistaActual === 'grupos' ? capasGrupos() : seccionGrupos(), h('details', { id: 'me-comentarios', open: true })];
+    if (vistaActual === 'grupos') {
+      // la lista de compartidos ya va arriba
+    } else if (vistaActual === 'app' && appEnVivo) {
       const rutas = [...rutasVisitadas].sort();
       bloques.push(h('details', { open: true }, h('summary', {}, 'Rutas en vivo'),
         rutas.map((r) => {
@@ -1437,7 +1524,6 @@
                 if (limpio) datos.nombresRutas[r] = limpio;
                 else delete datos.nombresRutas[r];
                 guardar();
-                if (rutaActualVivo() === r) $('rutaApp').textContent = etiquetaRuta(r);
                 construirCapas();
                 if (esVivo(sel) && sel.rutaApp === r) inspeccionar();
               }
@@ -1562,20 +1648,20 @@
 
   /* ---------- vista, modo, estilo y tema ---------- */
   function cambiarVista(v) {
-    vistaActual = v === 'app' ? 'app' : 'catalogo';
+    vistaActual = VISTAS.includes(v) ? v : 'catalogo';
     datos.vista = vistaActual;
-    const enApp = vistaActual === 'app';
-    lienzo.hidden = enApp;
+    const enApp = vistaActual === 'app', enCatalogo = vistaActual === 'catalogo';
+    lienzo.hidden = !enCatalogo;
     vistaApp.hidden = !enApp;
-    $('ctrlCatalogo').hidden = enApp;
+    vistaGrupos.hidden = vistaActual !== 'grupos';
+    $('ctrlCatalogo').hidden = !enCatalogo;
     $('ctrlApp').hidden = !enApp;
     $('btnVistaApp').classList.toggle('principal', enApp);
-    $('btnVistaCatalogo').classList.toggle('principal', !enApp);
+    $('btnVistaCatalogo').classList.toggle('principal', enCatalogo);
+    $('btnVistaGrupos')?.classList.toggle('principal', vistaActual === 'grupos');
     appMarco.hidden = appEnVivo;
     appFrame.hidden = !appEnVivo;
-    $('btnRecargarApp').hidden = !appEnVivo;
     $('selEstilo').closest('label').hidden = enAppReal();
-    $('rutaApp').hidden = !appEnVivo;
     guardar();
     construirCapas();
     if (enApp) {
@@ -1587,23 +1673,14 @@
         pintarApp();
         seleccionar(pantallaActiva ? { tipo: 'pantalla', pantalla: pantallaActiva } : null);
       }
+    } else if (!enCatalogo) {
+      pintarGrupos();
+      seleccionar(null);
     } else {
       mundo.querySelectorAll('.vcuerpo').forEach(pintarVariante); // el tema pudo cambiar estando en la app
       seleccionar(null);
       ajustar();
     }
-  }
-
-  function alternarMulti(valor) {
-    multiActivo = typeof valor === 'boolean' ? valor : !multiActivo;
-    $('btnMulti').classList.toggle('principal', multiActivo);
-  }
-
-  function alternarMarcas(valor) {
-    datos.verMarcas = typeof valor === 'boolean' ? valor : !datos.verMarcas;
-    $('btnMarcas').classList.toggle('principal', datos.verMarcas);
-    guardar();
-    aplicarMarcasGrupos();
   }
 
   function cambiarDispositivo(ancho) {
@@ -1625,17 +1702,16 @@
     guardar();
     mundo.querySelectorAll('.vcuerpo').forEach(pintarVariante);
     if (vistaActual === 'app') pintarApp();
+    if (vistaActual === 'grupos') pintarGrupos();
     aplicarMarcasGrupos();
     seleccionar(sel);
   }
 
   $('btnVistaApp').addEventListener('click', () => cambiarVista('app'));
   $('btnVistaCatalogo').addEventListener('click', () => cambiarVista('catalogo'));
-  $('btnMulti').addEventListener('click', () => alternarMulti());
-  $('btnMarcas').addEventListener('click', () => alternarMarcas());
-  $('btnRecargarApp').addEventListener('click', () => {
-    try { appFrame.contentWindow.location.reload(); } catch { appFrame.src = appFrame.src || '/'; }
-  });
+  $('btnVistaGrupos')?.addEventListener('click', () => cambiarVista('grupos'));
+  const refrescarGrupos = () => { if (vistaActual === 'grupos') cambiarVista('grupos'); };
+  document.head.append(h('script', { src: 'compartidos.js', onload: refrescarGrupos, onerror: refrescarGrupos }));
   $('selDispositivo').addEventListener('change', (e) => cambiarDispositivo(e.target.value));
   $('selEstilo').addEventListener('change', (e) => cambiarApariencia(e.target.value, tema()));
   $('btnTema').addEventListener('click', () => cambiarApariencia(raiz.dataset.estilo, tema() === 'dark' ? 'light' : 'dark'));
@@ -1644,7 +1720,6 @@
   $('btnMenos').addEventListener('click', () => zoomEn(0.8));
 
   apariencia(datos.estilo, datos.tema || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
-  $('btnMarcas').classList.toggle('principal', datos.verMarcas);
   if (datos.dispositivo) {
     $('selDispositivo').value = datos.dispositivo;
     appContenedor.style.setProperty('--me-app-ancho', datos.dispositivo);
@@ -1661,7 +1736,7 @@
         if (!meta || meta.modo !== 'vivo') return;
         appEnVivo = true;
         avisar(meta.lectura === 'true' ? 'Modo lectura: es su app real; desde el mapa no se guarda nada.' : `Conectado a ${meta.url_app}`);
-        cambiarVista(datos.vista === 'catalogo' ? 'catalogo' : 'app');
+        cambiarVista(vistaActual);
       })
       .catch(() => {});
   }

@@ -72,6 +72,28 @@ body {
 .vcuerpo * { transition: none !important; }
 .vcuerpo .me-sel, #vistaApp .me-sel { outline: 2px solid var(--me-seleccion) !important; outline-offset: 1px; }
 
+/* ---------- Vista Grupos ---------- */
+#vistaGrupos { grid-area: lienzo; overflow: auto; padding: 20px; min-height: 0; }
+#vistaGrupos h2 { font-size: 18px; margin: 0 0 12px; }
+.me-filtro { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+#vistaGrupos :is(.me-filtro, .me-comp > header) button {
+  font: inherit; color: inherit; background: var(--me-panel); border: 1px solid var(--me-borde-control); border-radius: 6px; padding: 4px 8px; cursor: pointer;
+}
+#vistaGrupos .me-filtro button.principal { background: var(--me-acento); color: var(--me-acento-texto-solido); border-color: var(--me-acento); }
+.me-tabla { overflow-x: auto; margin-bottom: 24px; }
+.me-reparto { border-collapse: collapse; background: var(--me-panel); }
+.me-reparto caption { caption-side: bottom; text-align: left; color: var(--me-texto-2); font-size: 12px; padding-top: 6px; }
+.me-reparto :is(th, td) { border: 1px solid var(--me-borde); padding: 4px 10px; text-align: center; }
+.me-reparto tbody th { text-align: left; }
+.me-reparto small { display: block; font-weight: 400; color: var(--me-texto-2); }
+.me-reparto a { color: var(--me-texto); }
+.me-comp { background: var(--me-panel); border: 1px solid var(--me-borde); border-radius: 12px; padding: 16px; margin-bottom: 20px; max-width: 1000px; }
+.me-comp > header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.me-comp h3 { margin: 0; font-size: 15px; }
+.me-comp code { font: 11px var(--me-fuente-mono); color: var(--me-texto-2); overflow-wrap: anywhere; }
+.me-comp details code { display: block; }
+.me-comp .marco + .marco { margin-top: 10px; }
+
 /* ---------- Vista interactiva App ---------- */
 #vistaApp {
   grid-area: lienzo; overflow: auto; padding: 28px; user-select: none;
@@ -88,10 +110,6 @@ body {
 #appFrame {
   width: 100%; height: calc(100vh - 96px); border: 1px solid var(--me-borde-fuerte); border-radius: 10px;
   background: var(--me-panel); box-shadow: 0 8px 28px rgb(0 0 0 / .12); display: block;
-}
-.me-ruta {
-  font: 12px var(--me-fuente-mono); color: var(--me-texto-2);
-  background: var(--me-lienzo); border: 1px solid var(--me-borde); border-radius: 6px; padding: 3px 8px;
 }
 #appDialogo {
   position: absolute; inset: 0; background: rgb(0 0 0 / .45);
