@@ -132,6 +132,30 @@ dialog { width: min(760px, 92vw); border: 1px solid var(--me-borde-fuerte); bord
 dialog textarea { width: 100%; margin-bottom: 8px; }
 dialog::backdrop { background: rgb(0 0 0 / .45); }
 
+/* ---------- Grupos de colores y nombres de rutas ---------- */
+.me-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; display: inline-block; }
+.me-colores { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+.me-color-btn {
+  width: 24px; height: 24px; border-radius: 50%; padding: 0; border: 2px solid transparent; cursor: pointer;
+}
+.me-color-btn.activo { border-color: var(--me-texto); transform: scale(1.1); }
+.me-grupo-nuevo { display: flex; gap: 4px; margin: 4px 0 6px; }
+.me-grupo-nuevo input { flex: 1; min-width: 0; font-size: 12px; }
+.me-ruta-fila { display: flex; align-items: center; gap: 4px; }
+.me-ruta-fila .capas-obj { flex: 1; min-width: 0; }
+.me-ruta-fila .capas-obj > span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.panel .me-renombrar { padding: 2px 6px; font-size: 11px; border: 0; background: transparent; color: var(--me-texto-2); }
+.panel .me-renombrar:hover { background: var(--me-acento-suave); color: var(--me-acento-texto); }
+.me-sel-lista { display: grid; gap: 4px; margin: 6px 0 10px; max-height: 180px; overflow: auto; }
+.me-sel-item {
+  display: flex; align-items: center; gap: 6px; font-size: 12px;
+  border: 1px solid var(--me-borde); border-radius: 6px; padding: 4px 6px;
+}
+.me-sel-item > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.panel .me-sel-item button { padding: 0 6px; border: 0; background: transparent; }
+.me-fila-ctrl { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
+.me-fila-ctrl input, .me-fila-ctrl select { flex: 1; min-width: 0; }
+
 @media (max-width: 800px) {
   body { grid-template: "barra" auto "lienzo" minmax(0, 1fr) "capas" 22vh "inspector" 30vh / minmax(0, 1fr); }
 }
