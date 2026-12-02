@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Instalador y mantenimiento del mapa visual. Solo biblioteca estándar, sin red.
 
-Desde el repositorio:  python Plantilla/mapa.py instalar RUTA_PROYECTO [--carpeta maps]
-Ya instalado:          python maps/mapa.py [actualizar|validar|cambios|revisado|abrir]
+Desde el repositorio:  python Plantilla/motor/mapa.py instalar RUTA_PROYECTO [--carpeta Map_editor]
+Ya instalado:          python Map_editor/motor/mapa.py [actualizar|validar|cambios|revisado|abrir]
 """
 import argparse
 import fnmatch
@@ -18,9 +18,10 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote
 
-AQUI = Path(__file__).resolve().parent
-MOTOR = ("lienzo.js", "lienzo.css", "mapa.py", "AGENTES.md")  # se sobrescriben al reinstalar
-PROPIOS = ("index.html", "tokens.css", "estilos.css", "Abrir mapa.bat", "objetos/objetos.css")
+MOTOR_DIR = Path(__file__).resolve().parent
+AQUI = MOTOR_DIR.parent
+MOTOR = ("motor/lienzo.js", "motor/lienzo.css", "motor/mapa.py", "motor/AGENTES.md", "Abrir mapa.exe")  # se sobrescriben al reinstalar
+PROPIOS = ("motor/index.html", "motor/tokens.css", "motor/estilos.css", "objetos/objetos.css")
 EJEMPLOS = (
     "objetos/01-ejemplo.js",
     "pantallas/00-app.js",
@@ -62,9 +63,9 @@ def relativa_segura(ruta):
 
 
 def leer_config(mapa):
-    archivo = mapa / "mapa.json"
+    archivo = mapa / "motor" / "mapa.json"
     if not archivo.is_file():
-        raise Fallo("%s no es un mapa instalado (falta mapa.json). Usa: instalar RUTA_PROYECTO" % mapa)
+        raise Fallo("%s no es un mapa instalado (falta motor/mapa.json). Usa: instalar RUTA_PROYECTO" % mapa)
     try:
         c = json.loads(leer(archivo).lstrip("\ufeff"))
         textos = lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v)
@@ -114,7 +115,7 @@ def archivos_interfaz(mapa, config):
     for rel in config["tokens"] or []:
         ruta = raiz / rel
         if not relativa_segura(rel) or not rel.lower().endswith(".css") or raiz not in ruta.resolve().parents:
-            raise Fallo("mapa.json, tokens: '%s' debe ser un .css relativo y dentro del proyecto" % rel)
+            raise Fallo("motor/mapa.json, tokens: '%s' debe ser un .css relativo y dentro del proyecto" % rel)
         if ruta.is_file():
             salida[posixpath.normpath(rel)] = ruta
         else:
@@ -393,7 +394,7 @@ def bloque(texto, nombre, lineas):
     nl = "\r\n" if "\r\n" in texto else "\n"
     nuevo, n = patron.subn(lambda m: m[1] + nl + "".join(x + nl for x in lineas) + m[2], texto)
     if n != 1:
-        raise Fallo("index.html: se esperaba un bloque <!-- MAPA:%s --> ... <!-- /MAPA:%s -->" % (nombre, nombre))
+        raise Fallo("motor/index.html: se esperaba un bloque <!-- MAPA:%s --> ... <!-- /MAPA:%s -->" % (nombre, nombre))
     return nuevo
 
 
@@ -405,7 +406,8 @@ def foto(archivos):
 def actualizar(mapa):
     config = leer_config(mapa)
     archivos = archivos_interfaz(mapa, config)
-    index = leer(mapa / "index.html")
+    motor = mapa / "motor"
+    index = leer(motor / "index.html")
     if config["tokens"] is None:
         tokens = {r: variables_css(p) for r, p in archivos.items() if r.lower().endswith(".css")}
         tokens = {r: v for r, v in tokens.items() if len(v) >= 3}
@@ -461,18 +463,18 @@ def actualizar(mapa):
 
     raiz = (mapa / config["raiz"]).resolve()
     enlaces = ['<link rel="stylesheet" href="%s">'
-               % quote(Path(os.path.relpath(str(raiz / r), str(mapa))).as_posix()) for r in tokens]
-    scripts = ['<script src="objetos/%s"></script>' % quote(p.name) for p in modulos(mapa)]
+               % quote(Path(os.path.relpath(str(raiz / r), str(motor))).as_posix()) for r in tokens]
+    scripts = ['<script src="../objetos/%s"></script>' % quote(p.name) for p in modulos(mapa)]
     index = bloque(bloque(index, "CSS", enlaces), "OBJETOS", scripts)
     if "<!-- MAPA:PANTALLAS -->" in index:
-        scripts_pan = ['<script src="pantallas/%s"></script>' % quote(p.name) for p in pantallas(mapa)]
+        scripts_pan = ['<script src="../pantallas/%s"></script>' % quote(p.name) for p in pantallas(mapa)]
         index = bloque(index, "PANTALLAS", scripts_pan)
     nombre = html.escape(config["proyecto"], quote=True)
     index = re.sub(r'(<html\b[^>]*?\sdata-proyecto=)"[^"]*"', lambda m: '%s"%s"' % (m[1], nombre), index, count=1)
-    escribir(mapa / "index.html", index)
+    escribir(motor / "index.html", index)
 
-    if not (mapa / "estado.json").exists():
-        escribir(mapa / "estado.json", a_json({"archivos": foto(archivos)}))
+    if not (motor / "estado.json").exists():
+        escribir(motor / "estado.json", a_json({"archivos": foto(archivos)}))
     print("actualizar: %d CSS con tokens, %d componentes pendientes, %d pantallas"
           % (len(tokens), len(fichas_comp), len(pantallas(mapa))))
     return 0
@@ -496,11 +498,12 @@ def validar(mapa):
 def cambios(mapa):
     ahora = foto(archivos_interfaz(mapa, leer_config(mapa)))
     antes = {}
-    if (mapa / "estado.json").exists():
+    estado = mapa / "motor" / "estado.json"
+    if estado.exists():
         try:
-            antes = dict(json.loads(leer(mapa / "estado.json"))["archivos"])
+            antes = dict(json.loads(leer(estado))["archivos"])
         except (ValueError, KeyError, TypeError):
-            raise Fallo("estado.json dañado; regenéralo con: revisado")
+            raise Fallo("motor/estado.json dañado; regenéralo con: revisado")
     _, _, objetos = revisar_modulos(mapa, modulos(mapa))
     _, _, regs_pan = revisar_pantallas(mapa, pantallas(mapa))
     total = 0
@@ -518,20 +521,20 @@ def cambios(mapa):
 
 def revisado(mapa):
     archivos = archivos_interfaz(mapa, leer_config(mapa))
-    escribir(mapa / "estado.json", a_json({"archivos": foto(archivos)}))
+    escribir(mapa / "motor" / "estado.json", a_json({"archivos": foto(archivos)}))
     print("revisado: foto de %d archivos guardada" % len(archivos))
     return 0
 
 
 def abrir(mapa):
     leer_config(mapa)
-    webbrowser.open((mapa / "index.html").as_uri())
+    webbrowser.open((mapa / "motor" / "index.html").as_uri())
     return 0
 
 
 def instalar(proyecto, carpeta):
-    if (AQUI / "mapa.json").exists():
-        raise Fallo("instalar se ejecuta desde el repositorio (Plantilla/mapa.py), no desde un mapa instalado")
+    if (AQUI / "motor" / "mapa.json").exists():
+        raise Fallo("instalar se ejecuta desde el repositorio (Plantilla/motor/mapa.py), no desde un mapa instalado")
     raiz = Path(proyecto).resolve()
     if not raiz.is_dir():
         raise Fallo("No existe la carpeta del proyecto: %s" % raiz)
@@ -540,9 +543,9 @@ def instalar(proyecto, carpeta):
         raise Fallo("--carpeta debe quedar dentro del proyecto: %s" % carpeta)
     if destino.exists() and not destino.is_dir():
         raise Fallo("%s existe y no es una carpeta" % destino)
-    nuevo = not (destino / "mapa.json").exists()
+    nuevo = not (destino / "motor" / "mapa.json").exists()
     if nuevo and destino.exists() and any(destino.iterdir()):
-        raise Fallo("%s no está vacía y no es un mapa (sin mapa.json); no se toca nada" % destino)
+        raise Fallo("%s no está vacía y no es un mapa (sin motor/mapa.json); no se toca nada" % destino)
     if not nuevo:
         leer_config(destino)
 
@@ -560,7 +563,7 @@ def instalar(proyecto, carpeta):
     if nuevo:  # primero: si algo falla a medias, reinstalar sigue reconociendo el mapa
         config = {"proyecto": raiz.name, "raiz": Path(os.path.relpath(str(raiz), str(destino))).as_posix(),
                   "tokens": None, "ignorar": []}
-        escribir(destino / "mapa.json", a_json(config))
+        escribir(destino / "motor" / "mapa.json", a_json(config))
     for final, datos in copias:
         final.parent.mkdir(parents=True, exist_ok=True)
         final.write_bytes(datos)
@@ -576,7 +579,7 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="cmd")
     p = sub.add_parser("instalar", help="instala o actualiza el motor en un proyecto")
     p.add_argument("ruta")
-    p.add_argument("--carpeta", default="maps")
+    p.add_argument("--carpeta", default="Map_editor")
     comandos = {"actualizar": actualizar, "validar": validar, "cambios": cambios,
                 "revisado": revisado, "abrir": abrir}
     for nombre in comandos:

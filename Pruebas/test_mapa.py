@@ -20,11 +20,11 @@ class PruebaMapa(unittest.TestCase):
         self.tmp = Path(temporal.name).resolve()
         # nombre con caracteres que obligan a escapar
         self.app = self.tmp / "Demo & 'app' ñ #1"
-        shutil.copytree(str(EJEMPLO), str(self.app), ignore=shutil.ignore_patterns("maps"))
-        self.mapa = self.app / "maps"
+        shutil.copytree(str(EJEMPLO), str(self.app), ignore=shutil.ignore_patterns("Map_editor", "maps"))
+        self.mapa = self.app / "Map_editor"
 
     def correr(self, *args, codigo=0, script=None):
-        r = subprocess.run([sys.executable, str(script or self.mapa / "mapa.py")] + list(args),
+        r = subprocess.run([sys.executable, str(script or self.mapa / "motor" / "mapa.py")] + list(args),
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                            env=dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1"))
         salida = r.stdout.decode("utf-8")
@@ -32,7 +32,7 @@ class PruebaMapa(unittest.TestCase):
         return salida
 
     def instalar(self, *extra, codigo=0):
-        return self.correr("instalar", str(self.app), *extra, codigo=codigo, script=PLANTILLA / "mapa.py")
+        return self.correr("instalar", str(self.app), *extra, codigo=codigo, script=PLANTILLA / "motor" / "mapa.py")
 
     def poner(self, ruta, texto):
         ruta.parent.mkdir(parents=True, exist_ok=True)
@@ -49,34 +49,36 @@ class PruebaMapa(unittest.TestCase):
 
     def test_instalacion(self):
         self.instalar()
-        for rel in ("index.html", "lienzo.js", "lienzo.css", "tokens.css", "estilos.css", "mapa.py",
-                    "AGENTES.md", "Abrir mapa.bat", "mapa.json", "estado.json", "objetos/objetos.css",
-                    "objetos/01-ejemplo.js", "objetos/auto-00-tokens.js", "objetos/auto-90-componentes.js",
-                    "pantallas/00-app.js", "pantallas/01-plantas.js", "pantallas/02-riego.js", "pantallas/03-ajustes.js"):
+        self.assertEqual(sorted(p.name for p in self.mapa.iterdir()), ["Abrir mapa.exe", "motor", "objetos", "pantallas"])
+        for rel in ("Abrir mapa.exe", "motor/index.html", "motor/lienzo.js", "motor/lienzo.css", "motor/tokens.css",
+                    "motor/estilos.css", "motor/mapa.py", "motor/AGENTES.md", "motor/mapa.json", "motor/estado.json",
+                    "objetos/objetos.css", "objetos/01-ejemplo.js", "objetos/auto-00-tokens.js",
+                    "objetos/auto-90-componentes.js", "pantallas/00-app.js", "pantallas/01-plantas.js",
+                    "pantallas/02-riego.js", "pantallas/03-ajustes.js"):
             self.assertTrue((self.mapa / rel).is_file(), rel)
         self.assertFalse((self.mapa / "pantallas" / "auto-00-app.js").exists())
-        config = json.loads((self.mapa / "mapa.json").read_text(encoding="utf-8"))
+        config = json.loads((self.mapa / "motor" / "mapa.json").read_text(encoding="utf-8"))
         self.assertEqual((config["raiz"], config["proyecto"]), ("..", self.app.name))
-        index = (self.mapa / "index.html").read_text(encoding="utf-8")
+        index = (self.mapa / "motor" / "index.html").read_text(encoding="utf-8")
         self.assertIn('data-proyecto="Demo &amp; &#x27;app&#x27; ñ #1"', index)
-        self.assertRegex(index, r'(?s)<!-- MAPA:CSS -->.*href="\.\./src/tokens\.css".*<!-- /MAPA:CSS -->')
-        scripts = re.findall(r'<script src="objetos/([^"]+)">', index)
+        self.assertRegex(index, r'(?s)<!-- MAPA:CSS -->.*href="\.\./\.\./src/tokens\.css".*<!-- /MAPA:CSS -->')
+        scripts = re.findall(r'<script src="\.\./objetos/([^"]+)">', index)
         self.assertEqual(scripts, sorted(p.name for p in (self.mapa / "objetos").glob("*.js")))
-        scripts_pan = re.findall(r'<script src="pantallas/([^"]+)">', index)
+        scripts_pan = re.findall(r'<script src="\.\./pantallas/([^"]+)">', index)
         self.assertEqual(scripts_pan, sorted(p.name for p in (self.mapa / "pantallas").glob("*.js")))
         self.correr("validar")
         self.correr("cambios")
         self.correr()  # sin argumentos
-        antes = (self.mapa / "index.html").read_bytes()
+        antes = (self.mapa / "motor" / "index.html").read_bytes()
         self.correr("actualizar")
-        self.assertEqual((self.mapa / "index.html").read_bytes(), antes)
+        self.assertEqual((self.mapa / "motor" / "index.html").read_bytes(), antes)
 
     def test_carpeta_anidada_y_css_codificado(self):
         self.poner(self.app / "src" / 'raro #%.css', ":root{--a:1;--b:url(https://x.invalid/a);--c:'<script>'}")
         self.instalar("--carpeta", "docs/mapa visual")
         self.mapa = self.app / "docs" / "mapa visual"
-        self.assertEqual(json.loads((self.mapa / "mapa.json").read_text(encoding="utf-8"))["raiz"], "../..")
-        self.assertIn('href="../../src/raro%20%23%25.css"', (self.mapa / "index.html").read_text(encoding="utf-8"))
+        self.assertEqual(json.loads((self.mapa / "motor" / "mapa.json").read_text(encoding="utf-8"))["raiz"], "../..")
+        self.assertIn('href="../../../src/raro%20%23%25.css"', (self.mapa / "motor" / "index.html").read_text(encoding="utf-8"))
         self.correr("validar")  # los valores hostiles quedan saneados
         auto = (self.mapa / "objetos" / "auto-00-tokens.js").read_text(encoding="utf-8")
         self.assertNotIn("<script>", auto)
@@ -166,23 +168,24 @@ class PruebaMapa(unittest.TestCase):
         self.instalar()
         self.modulo("10-mio.js", "mio")
         self.pantalla("10-mia.js", "mia")
-        propios = ["objetos/10-mio.js", "pantallas/10-mia.js", "estilos.css", "tokens.css", "objetos/objetos.css", "mapa.json"]
+        propios = ["objetos/10-mio.js", "pantallas/10-mia.js", "motor/estilos.css", "motor/tokens.css",
+                   "objetos/objetos.css", "motor/mapa.json"]
         for rel in propios[2:5]:
             self.poner(self.mapa / rel, "/* mío */\n")
-        index = self.mapa / "index.html"
+        index = self.mapa / "motor" / "index.html"
         self.poner(index, index.read_text(encoding="utf-8").replace("</body>", "<!-- nota mía --></body>"))
         antes = {rel: (self.mapa / rel).read_bytes() for rel in propios}
         (self.mapa / "objetos" / "01-ejemplo.js").unlink()
         (self.mapa / "pantallas" / "01-plantas.js").unlink()
-        self.poner(self.mapa / "lienzo.js", "roto")
+        self.poner(self.mapa / "motor" / "lienzo.js", "roto")
         self.instalar()
         self.assertEqual({rel: (self.mapa / rel).read_bytes() for rel in propios}, antes)
         self.assertIn("nota mía", index.read_text(encoding="utf-8"))
-        self.assertIn("objetos/10-mio.js", index.read_text(encoding="utf-8"))
-        self.assertIn("pantallas/10-mia.js", index.read_text(encoding="utf-8"))
+        self.assertIn("../objetos/10-mio.js", index.read_text(encoding="utf-8"))
+        self.assertIn("../pantallas/10-mia.js", index.read_text(encoding="utf-8"))
         self.assertFalse((self.mapa / "objetos" / "01-ejemplo.js").exists())
         self.assertFalse((self.mapa / "pantallas" / "01-plantas.js").exists())
-        self.assertEqual((self.mapa / "lienzo.js").read_bytes(), (PLANTILLA / "lienzo.js").read_bytes())
+        self.assertEqual((self.mapa / "motor" / "lienzo.js").read_bytes(), (PLANTILLA / "motor" / "lienzo.js").read_bytes())
         # index.html sin marcadores o no UTF-8: se informa y no se reescribe
         for contenido in (b"<html></html>", b"<html>\xf1</html>"):
             index.write_bytes(contenido)
@@ -196,19 +199,19 @@ class PruebaMapa(unittest.TestCase):
         for carpeta in ("..", ".", "../fuera", str(self.tmp / "fuera")):
             self.instalar("--carpeta", carpeta, codigo=2)
         self.assertEqual([p.name for p in self.tmp.iterdir()], [self.app.name])
-        self.assertFalse((self.app / "mapa.json").exists())
+        self.assertFalse((self.app / "motor" / "mapa.json").exists())
 
     def test_raiz_absoluta_y_csp(self):
         self.instalar()
-        self.assertIn("script-src-attr 'none'", (self.mapa / "index.html").read_text(encoding="utf-8"))
+        self.assertIn("script-src-attr 'none'", (self.mapa / "motor" / "index.html").read_text(encoding="utf-8"))
         for raiz in ("/fuera", "C:fuera", "\\fuera"):
-            self.poner(self.mapa / "mapa.json", json.dumps({"proyecto": "x", "raiz": raiz}))
+            self.poner(self.mapa / "motor" / "mapa.json", json.dumps({"proyecto": "x", "raiz": raiz}))
             self.correr("actualizar", codigo=2)
 
     @unittest.skipUnless(NODE, "sin node en PATH")
     def test_javascript(self):
         self.instalar()
-        subprocess.run([NODE, "--check", str(self.mapa / "lienzo.js")], check=True)
+        subprocess.run([NODE, "--check", str(self.mapa / "motor" / "lienzo.js")], check=True)
         carga = ("const fs=require('fs'),do_=process.argv[1],dp=process.argv[2];let n=0;"
                  "const m={modulo(){n++},pantalla(){n++},app(){n++}};"
                  "for(const d of [do_,dp])"

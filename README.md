@@ -13,26 +13,27 @@ Necesitas Python 3.8 o superior y un navegador.
 ```
 git clone https://github.com/portafoliofinancieroinfo-lgtm/Map_editor.git
 cd Map_editor
-python Plantilla/mapa.py instalar RUTA_PROYECTO
-python RUTA_PROYECTO/maps/mapa.py abrir
+python Plantilla/motor/mapa.py instalar RUTA_PROYECTO
 ```
 
-Para probar la demo sin tocar tu app, haz doble clic en `Abrir demo.bat` (en Windows) o ejecuta:
+Para abrir el mapa ya instalado en tu proyecto, haz doble clic en `RUTA_PROYECTO/Map_editor/Abrir mapa.exe` (o ejecuta `python RUTA_PROYECTO/Map_editor/motor/mapa.py abrir`).
+
+Para probar la demo sin tocar tu app, haz doble clic en `Abrir demo.exe` (en Windows) o ejecuta:
 
 ```
-python Plantilla/mapa.py instalar Ejemplo
-python Ejemplo/maps/mapa.py abrir
+python Plantilla/motor/mapa.py instalar Ejemplo
+python Ejemplo/Map_editor/motor/mapa.py abrir
 ```
 
-También puedes abrir `RUTA_PROYECTO/maps/index.html` con doble clic. En Windows está además `Abrir mapa.bat` dentro de `maps/`. Donde tu sistema use `python3`, usa `python3`.
+> **Convención para proyectos anfitriones y agentes de IA:** `Map_editor` es un proyecto externo, por lo que al instalarlo en otro proyecto la carpeta se llama **`Map_editor/`** por defecto (conservando dentro únicamente `Abrir mapa.exe`, `motor/`, `objetos/` y `pantallas/`).
 
-`instalar` acepta `--carpeta` si no quieres usar `maps`:
+Si necesitas otra ruta, `instalar` acepta `--carpeta`:
 
 ```
-python Plantilla/mapa.py instalar RUTA_PROYECTO --carpeta docs/mapa
+python Plantilla/motor/mapa.py instalar RUTA_PROYECTO --carpeta docs/Map_editor
 ```
 
-La carpeta debe quedar dentro del proyecto. Si ya existe, tiene contenido y no es un mapa (no hay `mapa.json`), la instalación se cancela sin tocar nada.
+La carpeta debe quedar dentro del proyecto. Si ya existe, tiene contenido y no es un mapa (no hay `motor/mapa.json`), la instalación se cancela sin tocar nada.
 
 ## El día a día
 
@@ -40,14 +41,14 @@ Desde la raíz de tu proyecto:
 
 | Comando | Qué hace |
 | --- | --- |
-| `python maps/mapa.py` | `actualizar`, `validar` y `cambios`, con un resumen |
-| `python maps/mapa.py actualizar` | Detecta tokens y componentes, regenera `auto-*.js` y enlaza CSS, objetos y pantallas en `index.html` |
-| `python maps/mapa.py validar` | Revisa `objetos/*.js` y `pantallas/*.js`. Sale con 1 si hay errores; un `origen` inexistente es solo un aviso |
-| `python maps/mapa.py cambios` | Lista archivos de interfaz nuevos, modificados o borrados y los objetos/pantallas afectados. Sale con 0 sin cambios y 1 con cambios |
-| `python maps/mapa.py revisado` | Da por vistos los cambios: guarda la foto actual en `estado.json` |
-| `python maps/mapa.py abrir` | Abre el mapa en el navegador |
+| `python Map_editor/motor/mapa.py` | `actualizar`, `validar` y `cambios`, con un resumen |
+| `python Map_editor/motor/mapa.py actualizar` | Detecta tokens y componentes, regenera `auto-*.js` y enlaza CSS, objetos y pantallas en `motor/index.html` |
+| `python Map_editor/motor/mapa.py validar` | Revisa `objetos/*.js` y `pantallas/*.js`. Sale con 1 si hay errores; un `origen` inexistente es solo un aviso |
+| `python Map_editor/motor/mapa.py cambios` | Lista archivos de interfaz nuevos, modificados o borrados y los objetos/pantallas afectados. Sale con 0 sin cambios y 1 con cambios |
+| `python Map_editor/motor/mapa.py revisado` | Da por vistos los cambios: guarda la foto actual en `motor/estado.json` |
+| `python Map_editor/motor/mapa.py abrir` | Abre el mapa en el navegador |
 
-Si un comando no puede ejecutarse (por ejemplo, falta un marcador en `index.html`), muestra `ERROR` y sale con 2.
+Si un comando no puede ejecutarse (por ejemplo, falta un marcador en `motor/index.html`), muestra `ERROR` y sale con 2.
 
 ## Usar el visor: vista App y vista Catálogo
 
@@ -69,20 +70,20 @@ Las ediciones y comentarios se guardan en el `localStorage` del navegador, con l
 - **Tokens como variables CSS.** Define colores, radios y fuentes como propiedades personalizadas. El mapa detecta los `.css` que tengan tres o más y los carga, así que sus fichas y pantallas usan tus valores.
 - **Tema por atributo.** El mapa pone `data-theme="light"` o `data-theme="dark"` en `<html>`, y además la clase `dark` cuando es oscuro.
 - **Un componente por archivo.** La detección crea una ficha por archivo (`.jsx`, `.tsx`, `.vue`, `.svelte`, `.html`) y los cambios se rastrean por archivo.
-- **`cambios` antes de cada commit.** Sirve como freno en un hook o en CI. Cuando hayas puesto el mapa al día, ejecuta `python maps/mapa.py revisado` e incluye `maps/estado.json` en el commit.
+- **`cambios` antes de cada commit.** Sirve como freno en un hook o en CI. Cuando hayas puesto el mapa al día, ejecuta `python Map_editor/motor/mapa.py revisado` e incluye `Map_editor/motor/estado.json` en el commit.
 
 ### Lo que el mapa hace por tu app
 
 - **Autodetección.** Encuentra tokens y componentes ignorando `node_modules`, `dist`, `build`, `out`, `.next`, `vendor`, `.git`, entornos virtuales, carpetas ocultas, enlaces simbólicos y su propia carpeta. Si no tienes pantallas propias en `pantallas/`, genera `pantallas/auto-00-app.js` con un resumen navegable.
-- **`mapa.json`.** Ajusta `proyecto`, `raiz` (siempre relativa), `tokens` y `ignorar` (patrones `fnmatch`).
+- **`motor/mapa.json`.** Ajusta `proyecto`, `raiz` (siempre relativa a `Map_editor/`), `tokens` y `ignorar` (patrones `fnmatch`).
 - **Módulos y pantallas propias.** Lo que escribas en `objetos/` y `pantallas/` (salvo `auto-*.js`) es tuyo y nunca se sobrescribe.
-- **Estilos propuestos.** Las opciones del selector `#selEstilo` de `index.html` definen los estilos válidos. `estilos.css` trae dos ejemplos, A y B, que redefinen variables dentro de `.marco`.
+- **Estilos propuestos.** Las opciones del selector `#selEstilo` de `motor/index.html` definen los estilos válidos. `motor/estilos.css` trae dos ejemplos, A y B, que redefinen variables dentro de `.marco`.
 
 ## Cómo está construido
 
 ### 1. Contratos de datos (`objetos/` y `pantallas/`)
 
-Todo usa archivos `.js` con comentarios opcionales y una llamada `MAPA.*(...)` con **JSON estricto** (sin Server ni Node, funciona directo en `file://`).
+Todo usa archivos `.js` con comentarios opcionales y una llamada `MAPA.*(...)` con **JSON estricto** (sin servidor ni Node, funciona directo en `file://`).
 
 - **Objetos (`objetos/*.js`):** `MAPA.modulo({ "id", "nombre", "objetos": [{ "id", "nombre", "origen?", "apps?", "nota?", "variantes": [{ "nombre", "html" }] }] })`.
 - **Marco de la app (`pantallas/00-app.js`):** `MAPA.app({ "nombre?", "inicio?", "marco" })` con `data-slot="pantalla"` donde se dibuja el módulo activo.
@@ -101,17 +102,17 @@ En `pantallas/*.js`, el motor habilita navegación e interacciones puramente vis
 | `data-estado="k"` / `data-si-estado="k"` | Cambia entre estados visuales (ej. con datos / vacío) dentro de `data-estado-grupo="..."` |
 | `data-toggle="clase"` | Alterna una clase CSS en el propio botón o en `data-objetivo="#id"` |
 
-En `html` no se admite `<script>`, atributos `on...=`, `javascript:`, recursos remotos (`http`, `https` o `//` en `src`, `href` o `url()`), `<iframe>`, `<object>`, `<embed>`, `<meta>`, `<noscript>`, `<noembed>`, `<noframes>`, `<xmp>` ni `<plaintext>`. `index.html` añade además una política CSP que bloquea manejadores `on...=`.
+En `html` no se admite `<script>`, atributos `on...=`, `javascript:`, recursos remotos (`http`, `https` o `//` en `src`, `href` o `url()`), `<iframe>`, `<object>`, `<embed>`, `<meta>`, `<noscript>`, `<noembed>`, `<noframes>`, `<xmp>` ni `<plaintext>`. `motor/index.html` añade además una política CSP que bloquea manejadores `on...=`.
 
 ### 2. El instalador y actualizaciones
 
-`Plantilla/mapa.py` es un solo archivo. Reinstalar es la forma de actualizar el motor sin perder tus módulos, pantallas ni estilos:
+`Plantilla/motor/mapa.py` es un solo archivo. Reinstalar es la forma de actualizar el motor sin perder tus módulos, pantallas ni estilos:
 
 ```
-python Plantilla/mapa.py instalar RUTA_PROYECTO
+python Plantilla/motor/mapa.py instalar RUTA_PROYECTO
 ```
 
-Reemplaza `lienzo.js`, `lienzo.css`, `mapa.py` y `AGENTES.md`. Conserva los demás archivos existentes, incluido `index.html`, y actualiza los bloques `<!-- MAPA:CSS -->`, `<!-- MAPA:OBJETOS -->` y `<!-- MAPA:PANTALLAS -->`.
+Reemplaza `Abrir mapa.exe`, `motor/lienzo.js`, `motor/lienzo.css`, `motor/mapa.py` y `motor/AGENTES.md`. Conserva los demás archivos existentes, incluido `motor/index.html`, y actualiza los bloques `<!-- MAPA:CSS -->`, `<!-- MAPA:OBJETOS -->` y `<!-- MAPA:PANTALLAS -->`.
 
 ## Pruebas
 
@@ -126,9 +127,10 @@ Trabajan sobre una copia temporal de `Ejemplo/`. Si `node` está en el `PATH`, c
 ## Estructura del repositorio
 
 ```
-Abrir demo.bat   instala el mapa en Ejemplo/ y abre la demo interactiva en el navegador
-Plantilla/       lo que se instala en tu proyecto (motor, mapa.py, AGENTES.md, objetos y pantallas de ejemplo)
+Abrir demo.exe   instala el mapa en Ejemplo/Map_editor/ y abre la demo interactiva
 Ejemplo/         app anfitriona inventada para probar
+Lanzador/        código fuente Go de Abrir demo.exe y Plantilla/Abrir mapa.exe
+Plantilla/       lo que se instala en tu proyecto (Abrir mapa.exe, motor/, objetos/, pantallas/)
 Pruebas/         pruebas automáticas
 ```
 
