@@ -56,7 +56,7 @@ Si un comando no puede ejecutarse (por ejemplo, falta un marcador en `motor/inde
    - **`App`** muestra la recreación interactiva completa de tu aplicación: entra a los módulos haciendo clic en el menú lateral o en botones, cambia de pestañas, prueba estados (con datos / vacío) y abre diálogos modales. Puedes probarla en **Escritorio**, **Tablet** o **Móvil**.
    - **`Catálogo`** muestra el lienzo infinito con todos tus objetos y variantes lado a lado. La rueda acerca y aleja; arrastra el fondo (o espacio y arrastrar) para desplazarte; **Ajustar** encuadra todo.
 2. **Compara estilos y temas.** Elige un estilo en el selector (`Actual`, `A`, `B`) y cambia entre modo claro y oscuro: tanto el catálogo como la app completa reaccionan al instante usando las variables CSS.
-3. **Inspecciona y prueba cambios.** En `App`, cambia de **Usar** a **Seleccionar** (o usa `Alt+clic` en cualquier momento); en `Catálogo`, haz clic sobre cualquier elemento. Edita en el inspector su color, fondo, borde, radio o tamaño de letra. Vaciar el campo quita la edición. Cada edición vale para ese estilo y tema, y **no modifica ningún archivo**.
+3. **Inspecciona y prueba cambios.** El **clic izquierdo** usa la app (y suelta la selección); el **clic derecho** elige un elemento para editarlo o comentarlo. Edita en el inspector su color, fondo, borde, radio o tamaño de letra. Vaciar el campo quita la edición. Cada edición vale para ese estilo y tema, y **no modifica ningún archivo**.
 4. **Comenta.** Puedes dejar comentarios en un objeto, una pantalla, un diálogo o un elemento concreto.
 5. **Copia.** **Copiar cambios** genera un texto que empieza por `CAMBIOS MAPA <proyecto>`, con todas las ediciones y comentarios (tanto de catálogo como de pantallas) y su archivo de origen.
 6. **Aplica.** Lleva esos cambios al código (a mano o con un agente) y actualiza el `html` correspondiente.
@@ -65,9 +65,9 @@ Las ediciones y comentarios se guardan en el `localStorage` del navegador, con l
 
 ### Inspección, accesibilidad, comentarios y atajos
 
-Al seleccionar un elemento, el inspector muestra su relleno, margen y separación, qué variables CSS coinciden con su color, fondo y borde, y un botón **Copiar CSS**. También calcula el contraste WCAG AA del texto (no es posible sobre imágenes o degradados) y avisa si un control no tiene nombre accesible. Cada elemento comentado lleva un marcador numerado (solo los del estilo y tema activos); la lista **Comentarios** de la izquierda los muestra todos y, al pulsar uno, cambia a su estilo y tema y navega hasta él. Atajos: `V` Usar, `S` Seleccionar, `C` comentar, `M` selección múltiple, `?` ayuda; no actúan mientras escribe en un campo.
+Al seleccionar un elemento, el inspector muestra su relleno, margen y separación, qué variables CSS coinciden con su color, fondo y borde, y un botón **Copiar CSS**. También calcula el contraste WCAG AA del texto (no es posible sobre imágenes o degradados) y avisa si un control no tiene nombre accesible. Cada elemento comentado lleva un marcador numerado (solo los del estilo y tema activos); la lista **Comentarios** de la izquierda los muestra todos y, al pulsar uno, cambia a su estilo y tema y navega hasta él. Atajos: `C` comentar, `M` selección múltiple, `?` ayuda; no actúan mientras escribe en un campo.
 
-En modo Seleccionar (o en el Catálogo, empezando sobre un objeto), mantén el clic y arrastra: el recuadro agrupa los elementos que queden enteros dentro.
+Arrastra con el botón derecho (o con el izquierdo desde el margen que rodea la app): el recuadro agrupa los elementos que queden enteros dentro.
 
 ### App real en modo lectura
 
@@ -97,7 +97,7 @@ El ejecutable debe estar dentro del proyecto.
 - **`motor/mapa.json`.** Ajusta `proyecto`, `raiz` (siempre relativa a `Map_editor/`), `tokens`, `ignorar` (patrones `fnmatch`) y opcionalmente `url_app`.
 - **Modo App real en vivo (`url_app`).** Si tu aplicación corre en local (por ejemplo `"url_app": "http://127.0.0.1:8080"` en `motor/mapa.json`), `Abrir mapa.exe` levanta un proxy local mismo-origen que carga **tu aplicación real** dentro de la vista **App**: navegas módulos, formularios, tablas y APIs reales mientras pruebas los estilos `Actual / A / B` y claro/oscuro en vivo, inspeccionas elementos y copias los cambios en CSS/componentes. Si `url_app` está en `null` o ausente, `Abrir mapa.exe` abre el modo estático (`file://`).
 - **Módulos y pantallas propias.** Lo que escribas en `objetos/` y `pantallas/` (salvo `auto-*.js`) es tuyo y nunca se sobrescribe.
-- **Estilos propuestos.** Las opciones del selector `#selEstilo` de `motor/index.html` definen los estilos válidos. `motor/estilos.css` trae dos ejemplos, A y B, que redefinen variables dentro de `.marco`.
+- **Estilos propuestos.** Las opciones del selector `#selEstilo` de `motor/index.html` definen los estilos válidos. `motor/estilos.css` trae dos ejemplos, A y B, que redefinen variables dentro de `.marco`. Solo afectan al catálogo y a las recreaciones: con la app real el selector se oculta y únicamente cambia el modo claro u oscuro.
 
 ## Cómo está construido
 

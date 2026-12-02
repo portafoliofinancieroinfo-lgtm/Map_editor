@@ -74,7 +74,7 @@ body {
 
 /* ---------- Vista interactiva App ---------- */
 #vistaApp {
-  grid-area: lienzo; overflow: auto; padding: 20px;
+  grid-area: lienzo; overflow: auto; padding: 28px; user-select: none;
   display: flex; justify-content: center; align-items: flex-start; min-height: 0;
 }
 #appContenedor {
@@ -92,10 +92,6 @@ body {
 .me-ruta {
   font: 12px var(--me-fuente-mono); color: var(--me-texto-2);
   background: var(--me-lienzo); border: 1px solid var(--me-borde); border-radius: 6px; padding: 3px 8px;
-}
-#vistaApp.inspeccionando [data-slot="pantalla"] *, #vistaApp.inspeccionando .app-dialogo-cuerpo * { cursor: crosshair !important; }
-#vistaApp.inspeccionando [data-slot="pantalla"] *:hover, #vistaApp.inspeccionando .app-dialogo-cuerpo *:hover {
-  outline: 1px dashed var(--me-seleccion);
 }
 #appDialogo {
   position: absolute; inset: 0; background: rgb(0 0 0 / .45);

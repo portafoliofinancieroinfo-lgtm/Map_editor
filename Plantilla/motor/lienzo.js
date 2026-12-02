@@ -104,7 +104,9 @@
     return acortar(doc.title, 48);
   }
 
-  const estilo = () => raiz.dataset.estilo;
+  // la app real conserva sus colores: los estilos propuestos son solo del catálogo y las recreaciones
+  const enAppReal = () => appEnVivo && vistaActual === 'app';
+  const estilo = () => (enAppReal() ? 'actual' : raiz.dataset.estilo);
   const tema = () => raiz.dataset.theme;
   const nombreContexto = (x) => `${x.estilo === 'actual' ? 'Actual' : x.estilo}, ${x.tema === 'dark' ? 'oscuro' : 'claro'}`;
   const nombreVariante = (id, vi) => objetos.get(id)?.variantes?.[vi]?.nombre || `Variante ${vi + 1}`;
@@ -130,7 +132,6 @@
   let vistaActual = datos.vista && (datos.vista === 'app' || datos.vista === 'catalogo')
     ? datos.vista
     : (pantallas.length ? 'app' : 'catalogo');
-  let modoApp = 'navegar'; // 'navegar' | 'inspeccionar'
   let multiActivo = false;
   let grupoActivoId = datos.grupos[0]?.id || null;
   let seqGrupo = 0;
@@ -319,41 +320,17 @@
   }
 
   /* ---------- app real en vivo (proxy mismo origen) ---------- */
-  function cssEstilosPropuestos() {
-    const reglas = [];
-    for (const hoja of document.styleSheets) {
-      if (!hoja.href || !/\/estilos\.css(\?|$)/.test(hoja.href)) continue;
-      try {
-        for (const r of hoja.cssRules) reglas.push(r.cssText.replace(/\.marco\b/g, ''));
-      } catch { /* hoja inaccesible */ }
-    }
-    return reglas.join('\n');
-  }
-
   function sincronizarEstilosVivo() {
     const d = docVivo();
     if (!d || !d.head || !d.documentElement) return;
     d.documentElement.dataset.theme = tema();
     d.documentElement.classList.toggle('dark', tema() === 'dark');
-    d.documentElement.dataset.estilo = estilo();
-    d.documentElement.classList.toggle('me-inspeccionando', modoApp === 'inspeccionar');
-
-    let est = d.getElementById('me-live-estilos');
-    if (!est) {
-      est = d.createElement('style');
-      est.id = 'me-live-estilos';
-      d.head.appendChild(est);
-    }
-    const textoEst = cssEstilosPropuestos();
-    if (est.textContent !== textoEst) est.textContent = textoEst;
 
     if (!d.getElementById('me-live-ui')) {
       const ui = d.createElement('style');
       ui.id = 'me-live-ui';
       ui.textContent =
-        '.me-sel{outline:2px solid #C81E8C !important;outline-offset:1px !important;}'
-        + 'html.me-inspeccionando *{cursor:crosshair !important;}'
-        + 'html.me-inspeccionando *:hover{outline:1px dashed #C81E8C !important;}';
+        '.me-sel{outline:2px solid #C81E8C !important;outline-offset:1px !important;}';
       d.head.appendChild(ui);
     }
     inyectarEstilosGrupos(d);
@@ -413,65 +390,116 @@
     }
   }
 
-  function manejarClickElemento(item, evento) {
-    if (multiActivo || evento.shiftKey || evento.ctrlKey || evento.metaKey) {
-      alternarEnGrupoActivo(item);
-    } else {
-      seleccionar(item);
+  /* Clic izquierdo: usar la app (y soltar la selección). Clic derecho: elegir y comentar; arrastrando, recuadro. */
+  function soltarSeleccion() {
+    // los grupos con nombre automático y sin comentarios son selecciones de paso
+    const quedan = datos.grupos.filter((g) => !/^Grupo \d+$/.test(g.nombre) || datos.comentarios.some((c) => c.grupoId === g.id));
+    const cambia = quedan.length !== datos.grupos.length;
+    if (!cambia && !(sel && (esGrupo(sel) || sel.ruta !== undefined || vistaActual === 'catalogo'))) return;
+    if (cambia) {
+      datos.grupos = quedan;
+      grupoActivoId = quedan[0]?.id || null;
+      guardar();
+      construirCapas();
     }
+    if (vistaActual === 'catalogo') seleccionar(null);
+    else if (appEnVivo) seleccionar({ tipo: 'vivo', rutaApp: rutaActualVivo() });
+    else seleccionar(pantallaActiva ? { tipo: 'pantalla', pantalla: pantallaActiva, ...(dialogoActivo && { dialogo: dialogoActivo }) } : null);
   }
 
-  /* Como en el escritorio: arrastrar dibuja un recuadro y agrupa lo que quede entero dentro; sin arrastre es un clic.
-     Con "Selección múltiple" o Ctrl/Shift se suma al grupo activo; si no, crea un grupo nuevo. */
-  function pulsar(e, cuerpo, itemDe) {
-    const doc = cuerpo.ownerDocument, destino = e.target, x0 = e.clientX, y0 = e.clientY;
-    const sumar = multiActivo || e.shiftKey || e.ctrlKey || e.metaKey;
+  const elemento = (cuerpo, el) => ({ ruta: el === cuerpo ? '' : ruta(el, cuerpo), firma: firma(el), etiqueta: etiquetaElemento(el) });
+  /* zonas: dónde se puede elegir, y cómo se describe un elemento de cada una */
+  function zonasApp() {
+    if (appEnVivo) {
+      const d = docVivo();
+      return d?.body ? [{ cuerpo: d.body, itemDe: (el) => ({ tipo: 'vivo', rutaApp: rutaActualVivo(), ...elemento(d.body, el) }) }] : [];
+    }
+    const dlg = dialogoActivo && mapaDialogos.get(dialogoActivo);
+    const cuerpo = dlg ? cuerpoDialogo() : slotPantalla();
+    if (!cuerpo || (!dlg && !pantallaActiva)) return [];
+    const donde = dlg ? { pantalla: dlg.pantallaId, dialogo: dialogoActivo } : { pantalla: pantallaActiva };
+    return [{ cuerpo, itemDe: (el) => ({ tipo: 'pantalla', ...donde, ...elemento(cuerpo, el) }) }];
+  }
+  const zonasCatalogo = () => [...mundo.querySelectorAll('.vcuerpo')].map((c) => {
+    const obj = c.dataset.obj, vi = +c.dataset.vi;
+    return { cuerpo: c, itemDe: (el) => (el === c ? { obj, vi } : { obj, vi, ...elemento(c, el) }) };
+  });
+
+  function enfocarComentario() {
+    const caja = inspector.querySelector('textarea');
+    if (caja) { window.focus(); caja.focus(); }
+    return Boolean(caja);
+  }
+
+  function elegir(e, zonas) {
+    const destino = e.target, sumar = multiActivo || e.shiftKey || e.ctrlKey || e.metaKey;
+    pulsar(e, zonas, sumar, () => {
+      const item = zonas.find((z) => z.cuerpo.contains(destino))?.itemDe(destino);
+      if (!sumar) soltarSeleccion();
+      if (!item) return;
+      if (sumar && item.ruta !== undefined) {
+        if (sel?.ruta !== undefined && !mismoElemento(sel, item)) asignarAGrupo(sel, crearGrupo().id); // el ya elegido entra
+        alternarEnGrupoActivo(item);
+      } else seleccionar(item);
+      enfocarComentario();
+    });
+  }
+
+  /* Como en el escritorio: arrastrar dibuja un recuadro y agrupa lo que quede entero dentro; sin arrastre es alClic.
+     Puede empezar fuera de la app: todo se compara en coordenadas de la ventana del mapa. */
+  function pulsar(e, zonas, sumar, alClic) {
+    const origen = e.target.ownerDocument;
+    const desfase = (doc) => {
+      if (doc === document) return [0, 0];
+      const f = appFrame.getBoundingClientRect();
+      return [f.left + appFrame.clientLeft, f.top + appFrame.clientTop];
+    };
+    const punto = (ev) => { const [dx, dy] = desfase(origen); return [ev.clientX + dx, ev.clientY + dy]; };
+    const [x0, y0] = punto(e);
     let caja = null;
-    const area = (ev) => ({ left: Math.min(x0, ev.clientX), top: Math.min(y0, ev.clientY), right: Math.max(x0, ev.clientX), bottom: Math.max(y0, ev.clientY) });
+    const area = (ev) => { const [x, y] = punto(ev); return { left: Math.min(x0, x), top: Math.min(y0, y), right: Math.max(x0, x), bottom: Math.max(y0, y) }; };
     const mover = (ev) => {
-      if (!caja && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 5) return;
+      const a = area(ev);
+      if (!caja && Math.hypot(a.right - a.left, a.bottom - a.top) < 5) return;
       if (!caja) document.body.append(caja = h('div', { class: 'me-recuadro' }));
-      const a = area(ev), f = doc === document ? null : appFrame.getBoundingClientRect();
-      caja.style.left = `${a.left + (f ? f.left + appFrame.clientLeft : 0)}px`;
-      caja.style.top = `${a.top + (f ? f.top + appFrame.clientTop : 0)}px`;
-      caja.style.width = `${a.right - a.left}px`;
-      caja.style.height = `${a.bottom - a.top}px`;
+      Object.assign(caja.style, { left: `${a.left}px`, top: `${a.top}px`, width: `${a.right - a.left}px`, height: `${a.bottom - a.top}px` });
     };
     const terminar = (ev) => {
-      doc.removeEventListener('pointermove', mover, true);
-      doc.removeEventListener('pointerup', terminar, true);
-      doc.removeEventListener('pointercancel', terminar, true);
+      origen.removeEventListener('pointermove', mover, true);
+      origen.removeEventListener('pointerup', terminar, true);
+      origen.removeEventListener('pointercancel', terminar, true);
       const arrastrado = Boolean(caja);
       caja?.remove();
       if (ev.type === 'pointercancel') return;
-      if (!arrastrado) {
-        const item = itemDe(destino);
-        if (item.ruta === undefined) seleccionar(item);
-        else manejarClickElemento(item, e);
-        return;
-      }
+      if (!arrastrado) { alClic(); return; }
       const a = area(ev), dentro = new Set();
-      for (const el of cuerpo.querySelectorAll('*')) { // en orden de documento: el padre se ve antes que el hijo
-        if (dentro.has(el.parentElement)) { dentro.add(el); continue; }
-        const r = el.getBoundingClientRect();
-        if (r.width && r.height && r.left >= a.left && r.top >= a.top && r.right <= a.right && r.bottom <= a.bottom
-          && estiloDe(el).visibility !== 'hidden') dentro.add(el);
+      let elegidos = [];
+      for (const { cuerpo, itemDe } of zonas) {
+        const [dx, dy] = desfase(cuerpo.ownerDocument);
+        for (const el of cuerpo.querySelectorAll('*')) { // en orden de documento: el padre se ve antes que el hijo
+          if (dentro.has(el.parentElement)) { dentro.add(el); continue; }
+          const r = el.getBoundingClientRect();
+          if (r.width && r.height && r.left + dx >= a.left && r.top + dy >= a.top && r.right + dx <= a.right && r.bottom + dy <= a.bottom
+            && estiloDe(el).visibility !== 'hidden') { dentro.add(el); elegidos.push({ el, itemDe }); }
+        }
       }
-      let elegidos = [...dentro].filter((el) => !dentro.has(el.parentElement));
       // si el recuadro solo atrapó un contenedor (lista, fila), lo que se quería eran sus piezas
       while (elegidos.length === 1) {
-        const hijos = [...elegidos[0].children].filter((el) => dentro.has(el));
+        const { el, itemDe } = elegidos[0];
+        const hijos = [...el.children].filter((x) => dentro.has(x));
         if (!hijos.length || (hijos.length === 1 && !hijos[0].children.length)) break;
-        elegidos = hijos;
+        elegidos = hijos.map((x) => ({ el: x, itemDe }));
       }
-      agrupar(elegidos.map(itemDe), sumar);
+      agrupar(elegidos.map((x) => x.itemDe(x.el)), sumar);
     };
-    doc.addEventListener('pointermove', mover, true);
-    doc.addEventListener('pointerup', terminar, true);
-    doc.addEventListener('pointercancel', terminar, true);
+    e.target.setPointerCapture?.(e.pointerId);
+    origen.addEventListener('pointermove', mover, true);
+    origen.addEventListener('pointerup', terminar, true);
+    origen.addEventListener('pointercancel', terminar, true);
   }
 
   function agrupar(items, sumar) {
+    if (!sumar) soltarSeleccion();
     if (!items.length) { avisar('El recuadro no encerró ningún elemento completo.'); return; }
     const g = (sumar && obtenerGrupo(grupoActivoId)) || crearGrupo();
     items.forEach((it) => { quitarDeTodosLosGrupos(it); g.items.push(it); });
@@ -480,6 +508,7 @@
     construirCapas();
     seleccionar({ tipo: 'grupo', grupoId: g.id });
     avisar(`${items.length} elemento(s) en "${g.nombre}".`);
+    enfocarComentario();
   }
 
   function conectarDocVivo() {
@@ -491,18 +520,13 @@
     d.__meConectado = true;
 
     d.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || (modoApp !== 'inspeccionar' && !e.altKey)) return;
+      if (e.button === 0) soltarSeleccion(); // sin frenar el clic: la app lo recibe
+      if (e.button !== 2) return;
       e.preventDefault();
       e.stopPropagation();
-      pulsar(e, d.body, (el) => ({ tipo: 'vivo', rutaApp: rutaActualVivo(), ruta: el === d.body ? '' : ruta(el, d.body), firma: firma(el), etiqueta: etiquetaElemento(el) }));
+      elegir(e, zonasApp());
     }, true);
-
-    d.addEventListener('click', (e) => {
-      if (modoApp === 'inspeccionar' || e.altKey) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-    }, true);
+    d.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); }, true);
 
     d.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') seleccionar({ tipo: 'vivo', rutaApp: rutaActualVivo() });
@@ -521,7 +545,7 @@
     if (!appEnVivo || vistaActual !== 'app') return;
     const d = docVivo();
     if (!d || !d.body) return;
-    if (!d.getElementById('me-live-estilos')) sincronizarEstilosVivo();
+    if (!d.getElementById('me-live-ui')) sincronizarEstilosVivo();
     if (rutaActualVivo() !== ultimaRutaViva) actualizarRutaViva(false);
   }, 400);
 
@@ -651,32 +675,19 @@
   }
 
   vistaApp.addEventListener('pointerdown', (e) => {
-    if (appEnVivo || e.button !== 0) return;
-    if (modoApp !== 'inspeccionar' && !e.altKey) return;
-    const dlgCuerpo = e.target.closest('.app-dialogo-cuerpo');
-    const slot = !dlgCuerpo && e.target.closest('[data-slot="pantalla"]');
-    const cuerpo = dlgCuerpo || slot;
-    if (!cuerpo) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const dlg = dlgCuerpo && dialogoActivo ? mapaDialogos.get(dialogoActivo) : null;
-    if (!dlg && !pantallaActiva) return;
-    const donde = dlg ? { pantalla: dlg.pantallaId, dialogo: dialogoActivo } : { pantalla: pantallaActiva };
-    pulsar(e, cuerpo, (el) => ({ tipo: 'pantalla', ...donde, ruta: el === cuerpo ? '' : ruta(el, cuerpo), firma: firma(el), etiqueta: etiquetaElemento(el) }));
+    if (e.button === 2) { e.preventDefault(); elegir(e, zonasApp()); return; }
+    if (e.button !== 0) return;
+    if (e.target === vistaApp || e.target === appContenedor) { // margen exterior: recuadro con el izquierdo
+      e.preventDefault();
+      pulsar(e, zonasApp(), false, soltarSeleccion);
+    } else soltarSeleccion();
   });
+  for (const zona of [vistaApp, lienzo]) zona.addEventListener('contextmenu', (e) => e.preventDefault());
 
   vistaApp.addEventListener('click', (e) => {
     if (appEnVivo) return;
     const enlace = e.target.closest('a[href], button[type="submit"]');
     if (enlace) e.preventDefault();
-
-    if (modoApp === 'inspeccionar' || e.altKey) {
-      if (e.target.closest('.app-dialogo-cuerpo, [data-slot="pantalla"]')) {
-        e.preventDefault();
-        e.stopPropagation();
-        return;
-      }
-    }
 
     if (e.target === appDialogo || e.target.closest('[data-cerrar]')) { cerrarDialogo(); return; }
     const ir = e.target.closest('[data-ir]');
@@ -733,18 +744,12 @@
     zoomEn(Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015)), e.clientX - r.left, e.clientY - r.top);
   }, { passive: false });
   lienzo.addEventListener('pointerdown', (e) => {
-    if (espacio || e.button === 1 || (e.button === 0 && !e.target.closest('.tarjeta'))) {
+    if (e.button === 2) { e.preventDefault(); elegir(e, zonasCatalogo()); return; }
+    if (espacio || e.button === 1 || (e.button === 0 && !e.target.closest('.titulo'))) {
       e.preventDefault();
       arrastre = { x: e.clientX - vista.x, y: e.clientY - vista.y, x0: e.clientX, y0: e.clientY, fondo: !espacio && e.button === 0 };
       lienzo.setPointerCapture(e.pointerId);
       lienzo.classList.add('arrastrando');
-      return;
-    }
-    const cuerpo = e.button === 0 && e.target.closest('.vcuerpo');
-    if (cuerpo) {
-      e.preventDefault();
-      const obj = cuerpo.dataset.obj, vi = +cuerpo.dataset.vi;
-      pulsar(e, cuerpo, (el) => (el === cuerpo ? { obj, vi } : { obj, vi, ruta: ruta(el, cuerpo), firma: firma(el), etiqueta: etiquetaElemento(el) }));
     }
   });
   lienzo.addEventListener('pointermove', (e) => {
@@ -754,7 +759,7 @@
     aplicarVista();
   });
   const soltar = (e) => {
-    if (arrastre?.fondo && e.type === 'pointerup' && Math.hypot(e.clientX - arrastre.x0, e.clientY - arrastre.y0) < 3) seleccionar(null);
+    if (arrastre?.fondo && e.type === 'pointerup' && Math.hypot(e.clientX - arrastre.x0, e.clientY - arrastre.y0) < 3) soltarSeleccion();
     arrastre = null;
     lienzo.classList.remove('arrastrando');
   };
@@ -1078,13 +1083,11 @@
   const pasos = () => [
     h('h3', {}, 'Cómo pedir un cambio'),
     h('ol', { class: 'me-pasos' },
-      h('li', {}, vistaActual === 'app'
-        ? 'Pulse "Seleccionar" (o Alt+clic) y haga clic en lo que quiere cambiar.'
-        : 'Haga clic en un elemento del lienzo, o elíjalo en la lista de la izquierda.'),
+      h('li', {}, 'Clic derecho sobre lo que quiere cambiar, o arrastre un recuadro.'),
       h('li', {}, 'En este panel cambie color o tamaño, o escriba un comentario.'),
       h('li', {}, 'Pulse "Copiar cambios" y pegue el texto a quien edite el código.')),
     h('p', {}, vistaActual === 'app'
-      ? 'Para varios a la vez: mantenga el clic y arrastre un recuadro, o use Ctrl+clic. Nada de esto modifica archivos.'
+      ? 'Con el izquierdo usa la app y suelta la selección; el recuadro también puede empezar en el margen. Nada de esto modifica archivos.'
       : 'Arrastre el fondo para moverse y use la rueda para acercar. Nada de esto modifica archivos.')
   ];
 
@@ -1140,7 +1143,7 @@
               type: 'button', title: 'Quitar del grupo', 'aria-label': 'Quitar del grupo',
               onclick: () => { g.items = g.items.filter((x) => !mismoElemento(x, it)); guardar(); aplicarMarcasGrupos(); construirCapas(); inspeccionar(); }
             }, '×'))))
-          : h('p', {}, 'Con "Selección múltiple" (o Ctrl+clic) pulse elementos en la pantalla para añadirlos aquí.'),
+          : h('p', {}, 'Con Ctrl+clic derecho añada elementos a este grupo.'),
         muestra
           ? [h('h3', {}, 'Editar estilos de todo el grupo'), ...PROPS.map((prop) => campo(muestra, prop, (p, v) => editarGrupo(g, p, v)))]
           : (g.items || []).length ? h('p', {}, 'Abra la ruta o pantalla donde están estos elementos para editar sus estilos en bloque.') : null,
@@ -1360,7 +1363,8 @@
 
   /* ---------- atajos de teclado ---------- */
   const ATAJOS = [
-    ['V', 'Usar la app (vista App)'], ['S', 'Seleccionar elementos (vista App)'], ['C', 'Comentar lo seleccionado'],
+    ['Clic izquierdo', 'Usar la app y soltar la selección'], ['Clic derecho', 'Elegir y comentar; arrastrando, recuadro'],
+    ['C', 'Comentar lo seleccionado'],
     ['M', 'Activar o desactivar la selección múltiple'], ['?', 'Ver esta ayuda'], ['Esc', 'Quitar la selección o cerrar']
   ];
   const ayuda = h('dialog', { 'aria-label': 'Atajos de teclado' },
@@ -1379,14 +1383,11 @@
     if (origen.isContentEditable || origen.closest?.(CAMPOS)) return;
     if (origen.ownerDocument?.querySelector('dialog[open], [aria-modal="true"]')) return; // modal de la app
     const tecla = e.key.toLowerCase();
-    if ((tecla === 'v' || tecla === 's') && vistaActual === 'app') cambiarModoApp(tecla === 's' ? 'inspeccionar' : 'navegar');
-    else if (tecla === 'm') {
+    if (tecla === 'm') {
       alternarMulti();
       avisar(multiActivo ? 'Selección múltiple activada.' : 'Selección múltiple desactivada.');
     } else if (tecla === 'c') {
-      const caja = sel && inspector.querySelector('textarea');
-      if (caja) { window.focus(); caja.focus(); }
-      else avisar('Seleccione primero lo que quiere comentar.');
+      if (!sel || !enfocarComentario()) avisar('Seleccione primero lo que quiere comentar.');
     } else if (tecla === '?') { window.focus(); ayuda.showModal(); }
     else return;
     e.preventDefault();
@@ -1573,6 +1574,7 @@
     appMarco.hidden = appEnVivo;
     appFrame.hidden = !appEnVivo;
     $('btnRecargarApp').hidden = !appEnVivo;
+    $('selEstilo').closest('label').hidden = enAppReal();
     $('rutaApp').hidden = !appEnVivo;
     guardar();
     construirCapas();
@@ -1586,25 +1588,15 @@
         seleccionar(pantallaActiva ? { tipo: 'pantalla', pantalla: pantallaActiva } : null);
       }
     } else {
+      mundo.querySelectorAll('.vcuerpo').forEach(pintarVariante); // el tema pudo cambiar estando en la app
       seleccionar(null);
       ajustar();
     }
   }
 
-  function cambiarModoApp(m) {
-    modoApp = m === 'inspeccionar' ? 'inspeccionar' : 'navegar';
-    const insp = modoApp === 'inspeccionar';
-    vistaApp.classList.toggle('inspeccionando', insp);
-    $('btnModoNavegar').classList.toggle('principal', !insp);
-    $('btnModoInspeccionar').classList.toggle('principal', insp);
-    if (!insp && multiActivo) alternarMulti(false);
-    if (appEnVivo) sincronizarEstilosVivo();
-  }
-
   function alternarMulti(valor) {
     multiActivo = typeof valor === 'boolean' ? valor : !multiActivo;
     $('btnMulti').classList.toggle('principal', multiActivo);
-    if (multiActivo && modoApp !== 'inspeccionar') cambiarModoApp('inspeccionar');
   }
 
   function alternarMarcas(valor) {
@@ -1625,7 +1617,7 @@
     raiz.dataset.estilo = datos.estilo = estilos.includes(e) ? e : estilos[0];
     raiz.dataset.theme = datos.tema = t === 'dark' ? 'dark' : 'light';
     raiz.classList.toggle('dark', t === 'dark');
-    $('selEstilo').value = estilo();
+    $('selEstilo').value = raiz.dataset.estilo;
     $('btnTema').textContent = tema() === 'dark' ? 'Modo claro' : 'Modo oscuro';
   }
   function cambiarApariencia(e, t) {
@@ -1639,8 +1631,6 @@
 
   $('btnVistaApp').addEventListener('click', () => cambiarVista('app'));
   $('btnVistaCatalogo').addEventListener('click', () => cambiarVista('catalogo'));
-  $('btnModoNavegar').addEventListener('click', () => cambiarModoApp('navegar'));
-  $('btnModoInspeccionar').addEventListener('click', () => cambiarModoApp('inspeccionar'));
   $('btnMulti').addEventListener('click', () => alternarMulti());
   $('btnMarcas').addEventListener('click', () => alternarMarcas());
   $('btnRecargarApp').addEventListener('click', () => {
@@ -1648,7 +1638,7 @@
   });
   $('selDispositivo').addEventListener('change', (e) => cambiarDispositivo(e.target.value));
   $('selEstilo').addEventListener('change', (e) => cambiarApariencia(e.target.value, tema()));
-  $('btnTema').addEventListener('click', () => cambiarApariencia(estilo(), tema() === 'dark' ? 'light' : 'dark'));
+  $('btnTema').addEventListener('click', () => cambiarApariencia(raiz.dataset.estilo, tema() === 'dark' ? 'light' : 'dark'));
   $('btnAjustar').addEventListener('click', ajustar);
   $('btnMas').addEventListener('click', () => zoomEn(1.25));
   $('btnMenos').addEventListener('click', () => zoomEn(0.8));
@@ -1660,7 +1650,6 @@
     appContenedor.style.setProperty('--me-app-ancho', datos.dispositivo);
   }
   construir();
-  cambiarModoApp('navegar');
   cambiarVista(vistaActual);
   seguirMarcas();
 
