@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="es" data-theme="light" data-estilo="actual" data-proyecto="Ejemplo">
+<head>
+<meta charset="utf-8">
+<!-- red de seguridad: el validador no es un navegador; ningún objeto ejecuta manejadores on*= -->
+<meta http-equiv="Content-Security-Policy" content="script-src-attr 'none'; object-src 'none'; frame-src 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mapa visual</title>
+<link rel="stylesheet" href="tokens.css">
+<!-- MAPA:CSS -->
+<!-- /MAPA:CSS -->
+<link rel="stylesheet" href="objetos/objetos.css">
+<link rel="stylesheet" href="estilos.css">
+<link rel="stylesheet" href="lienzo.css">
+</head>
+<body>
+<header class="barra">
+  <strong>Mapa visual</strong>
+  <label>Estilo
+    <select id="selEstilo">
+      <option value="actual">Actual</option>
+      <option value="A">A · redondeada violeta</option>
+      <option value="B">B · compacta terracota</option>
+    </select>
+  </label>
+  <button type="button" id="btnTema"></button>
+  <span class="hueco"></span>
+  <span id="aviso" role="status"></span>
+  <button type="button" id="btnMenos" aria-label="Alejar">−</button>
+  <output id="zoom"></output>
+  <button type="button" id="btnMas" aria-label="Acercar">+</button>
+  <button type="button" id="btnAjustar">Ajustar</button>
+  <button type="button" id="btnCopiar" class="principal">Copiar cambios</button>
+</header>
+<nav class="panel capas" aria-label="Capas">
+  <input type="search" id="buscar" placeholder="Buscar por ID o nombre" aria-label="Buscar objeto">
+  <div id="capas"></div>
+</nav>
+<main id="lienzo"><div id="mundo"></div></main>
+<aside class="panel inspector" id="inspector" aria-label="Inspector"></aside>
+<dialog id="dlgCambios">
+  <h2>Cambios</h2>
+  <textarea id="txtCambios" readonly rows="18" aria-label="Texto de cambios"></textarea>
+  <form method="dialog"><button type="button" id="btnCopiarTexto" class="principal">Copiar</button> <button>Cerrar</button></form>
+</dialog>
+<script>window.MAPA={modulos:[],modulo(m){this.modulos.push(m)}}</script>
+<!-- MAPA:OBJETOS -->
+<script src="objetos/01-ejemplo.js"></script>
+<!-- /MAPA:OBJETOS -->
+<script src="lienzo.js"></script>
+</body>
+</html>

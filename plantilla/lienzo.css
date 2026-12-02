@@ -1,0 +1,76 @@
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: grid; grid-template: "barra barra barra" auto "capas lienzo inspector" minmax(0, 1fr) / 250px minmax(0, 1fr) 300px;
+  overflow: hidden; background: var(--me-lienzo); color: var(--me-texto); font: 13px/1.4 var(--me-fuente);
+}
+.barra, .panel, dialog { background: var(--me-panel); color: var(--me-texto); }
+.barra { grid-area: barra; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--me-borde); }
+.hueco { flex: 1; }
+#zoom { min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; }
+#aviso { color: var(--me-aviso); }
+
+:is(.barra, .panel, dialog, .titulo) :is(button, input, select, textarea) {
+  font: inherit; color: inherit; background: var(--me-panel); border: 1px solid var(--me-borde-control); border-radius: 6px; padding: 4px 8px;
+}
+:is(.barra, .panel, dialog) button { cursor: pointer; }
+:is(.barra, .panel, dialog) button.principal { background: var(--me-acento); color: var(--me-acento-texto-solido); border-color: var(--me-acento); }
+:focus-visible { outline: 2px solid var(--me-acento); outline-offset: 2px; }
+
+.panel { overflow: auto; padding: 10px; min-height: 0; }
+.capas { grid-area: capas; border-right: 1px solid var(--me-borde); }
+.inspector { grid-area: inspector; border-left: 1px solid var(--me-borde); }
+#buscar { width: 100%; margin-bottom: 8px; }
+.capas summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.panel .capas-obj { display: flex; gap: 6px; width: 100%; text-align: left; border: 0; padding: 3px 8px 3px 14px; }
+.panel .capas-obj.activo { background: var(--me-acento-suave); color: var(--me-acento-texto); }
+.capas-obj b { font: 11px var(--me-fuente-mono); align-self: center; white-space: nowrap; max-width: 55%; overflow: hidden; text-overflow: ellipsis; }
+.cuenta { margin-left: auto; font-size: 11px; background: var(--me-aviso-fondo); color: var(--me-aviso); border-radius: 8px; padding: 0 6px; }
+[hidden] { display: none !important; }
+
+.inspector h2 { font-size: 14px; margin: 0 0 6px; }
+.inspector h3 { font-size: 12px; margin: 16px 0 6px; color: var(--me-texto-2); overflow-wrap: anywhere; }
+.inspector dl { display: grid; grid-template-columns: 70px 1fr; gap: 3px 8px; margin: 0; }
+.inspector dt { color: var(--me-texto-2); }
+.inspector dd { margin: 0; overflow-wrap: anywhere; }
+.campo { display: grid; grid-template-columns: 60px minmax(0, 1fr) 32px; gap: 4px 8px; align-items: center; margin-bottom: 4px; }
+.campo input { width: 100%; }
+.panel .campo input[type="color"] { height: 28px; padding: 2px; }
+.panel .campo input[aria-invalid="true"] { border-color: var(--me-error); background: var(--me-error-fondo); }
+.inspector textarea { width: 100%; resize: vertical; margin-bottom: 4px; }
+.nota { border: 1px solid var(--me-borde); border-radius: 6px; padding: 6px 8px; margin-bottom: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.nota small { display: block; color: var(--me-texto-2); }
+.inspector .nota button { float: right; padding: 0 6px; margin-left: 6px; }
+
+#lienzo { grid-area: lienzo; position: relative; overflow: hidden; touch-action: none; cursor: grab; }
+#lienzo.arrastrando, #lienzo.arrastrando * { cursor: grabbing !important; user-select: none; }
+#lienzo.espacio * { cursor: grab !important; }
+#mundo { position: absolute; top: 0; left: 0; display: flex; align-items: flex-start; gap: 80px; width: max-content; transform-origin: 0 0; }
+.vacio { padding: 40px; width: 420px; }
+.frame { border: 1px dashed var(--me-borde-fuerte); border-radius: 12px; padding: 24px; }
+.frame > h2 { margin: 0 0 16px; font-size: 22px; }
+.rejilla { display: grid; grid-template-columns: repeat(2, 480px); gap: 28px; align-items: start; }
+.tarjeta { min-width: 0; cursor: default; }
+.tarjeta.ancha { grid-column: 1 / -1; }
+.titulo { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+.titulo button { cursor: pointer; text-align: left; font-weight: 600 !important; }
+.tarjeta.activa .titulo button { border-color: var(--me-acento); background: var(--me-acento-suave); color: var(--me-acento-texto); }
+.marco {
+  background: var(--bg-canvas); color: var(--text-primary); border: 1px solid var(--border-subtle); border-radius: 10px;
+  padding: 14px; font: .875rem/1.45 var(--fuente);
+}
+.marco > p { margin: 0 0 10px; color: var(--text-secondary); font-size: 12px; }
+.variante + .variante { margin-top: 14px; }
+.variante > small { display: block; margin-bottom: 4px; color: var(--text-secondary); }
+/* transform: contiene los position:fixed de los objetos dentro de su variante */
+.vcuerpo { position: relative; transform: translate(0); overflow: auto; padding: 4px; }
+.vcuerpo * { transition: none !important; }
+.vcuerpo .me-sel { outline: 2px solid var(--me-seleccion) !important; outline-offset: 1px; }
+
+dialog { width: min(760px, 92vw); border: 1px solid var(--me-borde-fuerte); border-radius: 10px; }
+dialog textarea { width: 100%; margin-bottom: 8px; }
+dialog::backdrop { background: rgb(0 0 0 / .45); }
+
+@media (max-width: 800px) {
+  body { grid-template: "barra" auto "lienzo" minmax(0, 1fr) "capas" 22vh "inspector" 30vh / minmax(0, 1fr); }
+}

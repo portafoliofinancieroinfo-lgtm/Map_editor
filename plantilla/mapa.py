@@ -1,0 +1,448 @@
+#!/usr/bin/env python3
+"""Instalador y mantenimiento del mapa visual. Solo biblioteca estándar, sin red.
+
+Desde el repositorio:  python plantilla/mapa.py instalar RUTA_PROYECTO [--carpeta maps]
+Ya instalado:          python maps/mapa.py [actualizar|validar|cambios|revisado|abrir]
+"""
+import argparse
+import fnmatch
+import hashlib
+import html
+import json
+import os
+import posixpath
+import re
+import sys
+import webbrowser
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import quote
+
+AQUI = Path(__file__).resolve().parent
+MOTOR = ("lienzo.js", "lienzo.css", "mapa.py", "AGENTES.md")  # se sobrescriben al reinstalar
+PROPIOS = ("index.html", "tokens.css", "estilos.css", "Abrir mapa.bat", "objetos/objetos.css")
+EJEMPLO = "objetos/01-ejemplo.js"  # solo en instalación nueva
+COMPONENTES = (".jsx", ".tsx", ".vue", ".svelte", ".html")
+OMITIR = {"node_modules", "dist", "build", "out", "vendor", "__pycache__", "venv", "env", "site-packages"}
+
+
+class Fallo(Exception):
+    pass
+
+
+def leer(ruta):
+    """Texto UTF-8 de un archivo propio del mapa; si no lo es, se aborta antes que corromperlo."""
+    try:
+        return ruta.read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        raise Fallo("%s no está en UTF-8" % ruta)
+
+
+def escribir(ruta, texto):
+    if os.path.islink(str(ruta)):
+        raise Fallo("%s es un enlace; no se escribe a través de él" % ruta)
+    datos = texto.encode("utf-8")
+    if not ruta.exists() or ruta.read_bytes() != datos:
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        ruta.write_bytes(datos)
+
+
+def a_json(valor):
+    return json.dumps(valor, ensure_ascii=False, indent=2) + "\n"
+
+
+def relativa_segura(ruta):
+    return not (re.match(r"[\\/]|[A-Za-z]:", ruta) or "\\" in ruta or ".." in ruta.split("/"))
+
+
+def leer_config(mapa):
+    archivo = mapa / "mapa.json"
+    if not archivo.is_file():
+        raise Fallo("%s no es un mapa instalado (falta mapa.json). Usa: instalar RUTA_PROYECTO" % mapa)
+    try:
+        c = json.loads(leer(archivo).lstrip("﻿"))
+        textos = lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v)
+        c.setdefault("tokens", None)
+        c.setdefault("ignorar", [])
+        valido = (isinstance(c["proyecto"], str) and isinstance(c["raiz"], str)
+                  and not re.match(r"[\\/]|[A-Za-z]:", c["raiz"]) and (c["tokens"] is None or textos(c["tokens"]))
+                  and textos(c["ignorar"]))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        valido = False
+    if not valido:
+        raise Fallo("%s inválido: se espera proyecto, raiz (relativa), tokens (null o lista), ignorar (lista)" % archivo)
+    return c
+
+
+# ---------------------------------------------------------------- archivos del anfitrión
+
+def es_enlace(ruta):
+    """Symlink o junction de Windows."""
+    real = os.path.join(os.path.realpath(os.path.dirname(ruta)), os.path.basename(ruta))
+    return os.path.islink(ruta) or os.path.normcase(os.path.realpath(ruta)) != os.path.normcase(real)
+
+
+def archivos_interfaz(mapa, config):
+    """{ruta relativa con "/": Path} de los .css y componentes del proyecto anfitrión."""
+    raiz = (mapa / config["raiz"]).resolve()
+    if not raiz.is_dir():
+        raise Fallo("La raíz del proyecto no existe: %s" % raiz)
+    ignorado = lambda rel: any(fnmatch.fnmatchcase(rel, p) for p in config["ignorar"])
+    salida = {}
+    for carpeta, subcarpetas, nombres in os.walk(str(raiz)):
+        subcarpetas[:] = [
+            d for d in subcarpetas
+            if not d.startswith(".") and d.lower() not in OMITIR
+            and not es_enlace(os.path.join(carpeta, d))
+            and not os.path.isfile(os.path.join(carpeta, d, "pyvenv.cfg"))
+            and Path(carpeta, d).resolve() != mapa
+        ]
+        for nombre in nombres:
+            ruta = Path(carpeta, nombre)
+            rel = ruta.relative_to(raiz).as_posix()
+            if (not nombre.startswith(".") and ruta.suffix.lower() in COMPONENTES + (".css",)
+                    and not es_enlace(str(ruta)) and ruta.is_file() and not ignorado(rel)
+                    # nombres no representables en UTF-8 (posible en Linux) no caben en el mapa
+                    and rel.encode("utf-8", "ignore").decode("utf-8") == rel):
+                salida[rel] = ruta
+    for rel in config["tokens"] or []:
+        ruta = raiz / rel
+        if not relativa_segura(rel) or not rel.lower().endswith(".css") or raiz not in ruta.resolve().parents:
+            raise Fallo("mapa.json, tokens: '%s' debe ser un .css relativo y dentro del proyecto" % rel)
+        if ruta.is_file():
+            salida[posixpath.normpath(rel)] = ruta
+        else:
+            print("aviso: token CSS inexistente: %s" % rel)
+    return dict(sorted(salida.items()))
+
+
+def variables_css(ruta):
+    texto = ruta.read_bytes().decode("utf-8-sig", "replace")
+    texto = re.sub(r"/\*.*?\*/", "", texto, flags=re.S)
+    pares = {}
+    for nombre, valor in re.findall(r"(?<=[{;])\s*(--[\w-]+)\s*:([^;{}]*)(?=[;}])", texto):
+        pares.setdefault(nombre, " ".join(valor.split()))
+    return pares
+
+
+# ---------------------------------------------------------------- módulos y validación
+
+REMOTO = re.compile(r"^(https?:|//)", re.I)
+URL_REMOTA = re.compile(r"(url\(\s*['\"]?|@import\s+['\"]|image-set\([^;]*?['\"])\s*(https?:|//)", re.I)
+
+
+class Revisor(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.errores, self.en_style = [], False
+
+    def handle_starttag(self, etiqueta, atributos):
+        if etiqueta in ("script", "iframe", "object", "embed", "meta",
+                        "noscript", "noembed", "noframes", "xmp", "plaintext"):
+            self.errores.append("etiqueta <%s> prohibida" % etiqueta)
+        self.en_style = etiqueta == "style"
+        for nombre, valor in atributos:
+            junto = re.sub(r"[\x00-\x20]", "", valor or "")
+            if nombre.startswith("on"):
+                self.errores.append("atributo %s prohibido" % nombre)
+            if "javascript:" in junto.lower():
+                self.errores.append("javascript: prohibido")
+            remoto = nombre in ("src", "href", "xlink:href", "poster", "data", "action", "formaction",
+                                "background", "to", "from") and REMOTO.match(junto)
+            if nombre in ("srcset", "values"):
+                remoto = any(REMOTO.match(x.strip()) for x in re.split("[,;]", valor or ""))
+            if remoto or URL_REMOTA.search(valor or ""):
+                self.errores.append("recurso remoto en %s" % nombre)
+
+    def handle_endtag(self, etiqueta):
+        self.en_style = False
+
+    def handle_data(self, texto):
+        if self.en_style and URL_REMOTA.search(texto):
+            self.errores.append("recurso remoto en <style>")
+
+
+def errores_html(texto):
+    revisor = Revisor()
+    try:
+        revisor.feed(texto)
+        revisor.close()
+    except Exception as e:  # HTMLParser puede fallar con declaraciones malformadas
+        return ["html ilegible: %s" % e]
+    return revisor.errores
+
+
+def parsear_modulo(texto):
+    hueco = re.compile(r"(\s+|/\*.*?\*/|//[^\n]*)*", re.S)
+    texto = texto.lstrip("﻿")
+    inicio = re.compile(r"MAPA\.modulo\(\s*").match(texto, hueco.match(texto).end())
+    if not inicio:
+        raise ValueError("se esperaba MAPA.modulo(<JSON>);")
+
+    def no_estricto(c):
+        raise ValueError("%s no es JSON estricto" % c)
+
+    datos, fin = json.JSONDecoder(parse_constant=no_estricto).raw_decode(texto, inicio.end())
+    cierre = re.compile(r"\s*\)\s*;?").match(texto, fin)
+    if not cierre or hueco.match(texto, cierre.end()).end() != len(texto):
+        raise ValueError("contenido inesperado después del JSON")
+    return datos
+
+
+def revisar_modulos(mapa, archivos):
+    """Valida archivos objetos/*.js. Devuelve (errores, avisos, [(archivo, objeto)])."""
+    raiz = mapa / leer_config(mapa)["raiz"]
+    errores, avisos, objetos, vistos = [], [], [], {}
+    texto = lambda d, k: isinstance(d.get(k), str) and d[k].strip() != ""
+    for archivo in archivos:
+        donde = "objetos/" + archivo.name
+        try:
+            m = parsear_modulo(leer(archivo))
+        except (ValueError, Fallo, OSError, RecursionError) as e:
+            errores.append("%s: %s" % (donde, e))
+            continue
+        if not (isinstance(m, dict) and texto(m, "id") and texto(m, "nombre") and isinstance(m.get("objetos"), list)):
+            errores.append("%s: el módulo necesita id, nombre y objetos (lista)" % donde)
+            continue
+        for i, o in enumerate(m["objetos"]):
+            if not isinstance(o, dict) or not texto(o, "id"):
+                errores.append("%s: objeto #%d sin id" % (donde, i + 1))
+                continue
+            quien = "%s [%s]" % (donde, o["id"])
+            fallos = []
+            if o["id"] in vistos:
+                fallos.append("id repetido (ya está en %s)" % vistos[o["id"]])
+            vistos.setdefault(o["id"], donde)
+            if not texto(o, "nombre"):
+                fallos.append("falta nombre")
+            for k in ("origen", "nota"):
+                if k in o and not isinstance(o[k], str):
+                    fallos.append("%s debe ser texto" % k)
+            if "apps" in o and not (isinstance(o["apps"], list) and all(isinstance(a, str) for a in o["apps"])):
+                fallos.append("apps debe ser una lista de textos")
+            variantes = o.get("variantes")
+            if not isinstance(variantes, list) or not variantes:
+                fallos.append("necesita al menos una variante")
+                variantes = []
+            for v in variantes:
+                if not (isinstance(v, dict) and texto(v, "nombre") and isinstance(v.get("html"), str)):
+                    fallos.append("cada variante necesita nombre y html")
+                else:
+                    fallos += ["variante '%s': %s" % (v["nombre"], e) for e in errores_html(v["html"])]
+            origen = o.get("origen")
+            if isinstance(origen, str) and origen:
+                if not relativa_segura(origen):
+                    fallos.append('origen debe ser relativo al proyecto y con "/": %s' % origen)
+                elif not (raiz / origen).exists():
+                    avisos.append("%s: el origen no existe: %s" % (quien, origen))
+            errores += ["%s: %s" % (quien, f) for f in fallos]
+            objetos.append((archivo.name, o))
+    return errores, avisos, objetos
+
+
+def modulos(mapa):
+    return sorted((p for p in (mapa / "objetos").glob("*.js") if p.is_file()), key=lambda p: p.name)
+
+
+def origen_de(objeto):
+    o = objeto.get("origen")
+    return posixpath.normpath(o) if isinstance(o, str) and o else None
+
+
+# ---------------------------------------------------------------- comandos
+
+def ficha(tipo, rel, nombre, cuerpo, variante):
+    slug = re.sub(r"[^a-z0-9]+", "-", rel.lower()).strip("-")[-40:]
+    ident = "auto-%s-%s-%s" % (tipo, slug, hashlib.sha1(rel.encode("utf-8")).hexdigest()[:8])
+    return {"id": ident, "nombre": nombre, "origen": rel, "variantes": [{"nombre": variante, "html": cuerpo}]}
+
+
+def muestra(nombre, valor):
+    seguro = not re.search(r"https?:|//|javascript:", valor, re.I)
+    fondo = "background:var(%s)" % nombre if seguro else ""
+    visible = (valor if len(valor) <= 80 else valor[:77] + "...") if seguro else "(valor omitido)"
+    return ('<div style="display:flex;gap:8px;align-items:center;margin:4px 0">'
+            '<span style="width:24px;height:24px;border:1px solid;%s"></span>'
+            "<code>%s</code><small>%s</small></div>" % (fondo, nombre, html.escape(visible)))
+
+
+def bloque(texto, nombre, lineas):
+    patron = re.compile(r"(<!-- MAPA:%s -->).*?([ \t]*<!-- /MAPA:%s -->)" % (nombre, nombre), re.S)
+    nl = "\r\n" if "\r\n" in texto else "\n"
+    nuevo, n = patron.subn(lambda m: m[1] + nl + "".join(x + nl for x in lineas) + m[2], texto)
+    if n != 1:
+        raise Fallo("index.html: se esperaba un bloque <!-- MAPA:%s --> ... <!-- /MAPA:%s -->" % (nombre, nombre))
+    return nuevo
+
+
+def foto(archivos):
+    # CRLF normalizado: cambiar de sistema o de autocrlf no es un cambio de interfaz
+    return {rel: hashlib.sha256(p.read_bytes().replace(b"\r\n", b"\n")).hexdigest() for rel, p in archivos.items()}
+
+
+def actualizar(mapa):
+    config = leer_config(mapa)
+    archivos = archivos_interfaz(mapa, config)
+    index = leer(mapa / "index.html")
+    if config["tokens"] is None:
+        tokens = {r: variables_css(p) for r, p in archivos.items() if r.lower().endswith(".css")}
+        tokens = {r: v for r, v in tokens.items() if len(v) >= 3}
+    else:
+        rutas = [posixpath.normpath(r) for r in config["tokens"]]
+        tokens = {r: variables_css(archivos[r]) for r in rutas if r in archivos}
+
+    _, _, propios = revisar_modulos(mapa, [p for p in modulos(mapa) if not p.name.startswith("auto-")])
+    cubiertos = {origen_de(o) for _, o in propios}
+    usados = {o["id"] for _, o in propios}
+
+    fichas_tokens = [
+        ficha("tok", r, r, "".join(muestra(n, v) for n, v in pares.items()), "muestras")
+        for r, pares in tokens.items() if pares and r not in cubiertos
+    ]
+    fichas_comp = []
+    for rel in archivos:
+        if rel.lower().endswith(COMPONENTES) and rel not in cubiertos:
+            nombre = posixpath.splitext(posixpath.basename(rel))[0]
+            cuerpo = ('<div style="border:1px dashed;padding:12px"><strong>%s</strong><br><small>%s</small>'
+                      "<br><em>pendiente de dibujar</em></div>" % (html.escape(nombre), html.escape(rel)))
+            fichas_comp.append(ficha("comp", rel, nombre, cuerpo, "pendiente"))
+
+    # El bloque se calcula antes de escribir nada: un index.html sin marcadores no deja el mapa a medias
+    bloque(bloque(index, "CSS", []), "OBJETOS", [])
+    for archivo, ident, titulo, fichas in (
+            ("auto-00-tokens.js", "auto-tokens", "Tokens detectados", fichas_tokens),
+            ("auto-90-componentes.js", "auto-componentes", "Componentes pendientes", fichas_comp)):
+        destino = mapa / "objetos" / archivo
+        fichas = [f for f in fichas if f["id"] not in usados]
+        if fichas:
+            modulo = {"id": ident, "nombre": titulo, "objetos": fichas}
+            escribir(destino, "// Generado por mapa.py: no editar, se sobrescribe.\nMAPA.modulo(%s);\n"
+                     % json.dumps(modulo, ensure_ascii=False, indent=1))
+        elif destino.exists():
+            destino.unlink()
+
+    raiz = (mapa / config["raiz"]).resolve()
+    enlaces = ['<link rel="stylesheet" href="%s">'
+               % quote(Path(os.path.relpath(str(raiz / r), str(mapa))).as_posix()) for r in tokens]
+    scripts = ['<script src="objetos/%s"></script>' % quote(p.name) for p in modulos(mapa)]
+    index = bloque(bloque(index, "CSS", enlaces), "OBJETOS", scripts)
+    nombre = html.escape(config["proyecto"], quote=True)
+    index = re.sub(r'(<html\b[^>]*?\sdata-proyecto=)"[^"]*"', lambda m: '%s"%s"' % (m[1], nombre), index, count=1)
+    escribir(mapa / "index.html", index)
+
+    if not (mapa / "estado.json").exists():
+        escribir(mapa / "estado.json", a_json({"archivos": foto(archivos)}))
+    print("actualizar: %d CSS con tokens, %d componentes pendientes" % (len(tokens), len(fichas_comp)))
+    return 0
+
+
+def validar(mapa):
+    errores, avisos, objetos = revisar_modulos(mapa, modulos(mapa))
+    for a in avisos:
+        print("aviso: " + a)
+    for e in errores:
+        print("ERROR: " + e)
+    print("validar: %d objetos, %d errores, %d avisos" % (len(objetos), len(errores), len(avisos)))
+    return 1 if errores else 0
+
+
+def cambios(mapa):
+    ahora = foto(archivos_interfaz(mapa, leer_config(mapa)))
+    antes = {}
+    if (mapa / "estado.json").exists():
+        try:
+            antes = dict(json.loads(leer(mapa / "estado.json"))["archivos"])
+        except (ValueError, KeyError, TypeError):
+            raise Fallo("estado.json dañado; regenéralo con: revisado")
+    _, _, objetos = revisar_modulos(mapa, modulos(mapa))
+    total = 0
+    for rel in sorted(set(antes) | set(ahora)):
+        if antes.get(rel) == ahora.get(rel):
+            continue
+        total += 1
+        tipo = "nuevo" if rel not in antes else "borrado" if rel not in ahora else "modificado"
+        ids = [o["id"] for _, o in objetos if origen_de(o) == rel]
+        print("%s: %s -> %s" % (tipo, rel, ", ".join(ids) or "(sin objetos)"))
+    print("cambios: %d archivos" % total)
+    return 1 if total else 0
+
+
+def revisado(mapa):
+    archivos = archivos_interfaz(mapa, leer_config(mapa))
+    escribir(mapa / "estado.json", a_json({"archivos": foto(archivos)}))
+    print("revisado: foto de %d archivos guardada" % len(archivos))
+    return 0
+
+
+def abrir(mapa):
+    leer_config(mapa)
+    webbrowser.open((mapa / "index.html").as_uri())
+    return 0
+
+
+def instalar(proyecto, carpeta):
+    if (AQUI / "mapa.json").exists():
+        raise Fallo("instalar se ejecuta desde el repositorio (plantilla/mapa.py), no desde un mapa instalado")
+    raiz = Path(proyecto).resolve()
+    if not raiz.is_dir():
+        raise Fallo("No existe la carpeta del proyecto: %s" % raiz)
+    destino = (raiz / carpeta).resolve()
+    if raiz not in destino.parents:
+        raise Fallo("--carpeta debe quedar dentro del proyecto: %s" % carpeta)
+    if destino.exists() and not destino.is_dir():
+        raise Fallo("%s existe y no es una carpeta" % destino)
+    nuevo = not (destino / "mapa.json").exists()
+    if nuevo and destino.exists() and any(destino.iterdir()):
+        raise Fallo("%s no está vacía y no es un mapa (sin mapa.json); no se toca nada" % destino)
+    if not nuevo:
+        leer_config(destino)
+
+    copias = []
+    for rel in MOTOR + PROPIOS + ((EJEMPLO,) if nuevo else ()):
+        origen, final = AQUI / rel, destino / rel
+        if not origen.is_file():
+            raise Fallo("Plantilla incompleta: falta %s" % origen)
+        if destino not in final.resolve().parents:
+            raise Fallo("%s es un enlace que sale del mapa; no se toca nada" % final)
+        if rel in MOTOR or not os.path.lexists(str(final)):
+            copias.append((final, origen.read_bytes()))
+
+    destino.mkdir(parents=True, exist_ok=True)
+    if nuevo:  # primero: si algo falla a medias, reinstalar sigue reconociendo el mapa
+        config = {"proyecto": raiz.name, "raiz": Path(os.path.relpath(str(raiz), str(destino))).as_posix(),
+                  "tokens": None, "ignorar": []}
+        escribir(destino / "mapa.json", a_json(config))
+    for final, datos in copias:
+        final.parent.mkdir(parents=True, exist_ok=True)
+        final.write_bytes(datos)
+    print("%s en %s" % ("Instalado" if nuevo else "Motor actualizado", destino))
+    return actualizar(destino)
+
+
+def main(argv=None):
+    for salida in (sys.stdout, sys.stderr):
+        if hasattr(salida, "reconfigure"):
+            salida.reconfigure(errors="replace")
+    parser = argparse.ArgumentParser(description="Mapa visual: instalación y mantenimiento")
+    sub = parser.add_subparsers(dest="cmd")
+    p = sub.add_parser("instalar", help="instala o actualiza el motor en un proyecto")
+    p.add_argument("ruta")
+    p.add_argument("--carpeta", default="maps")
+    comandos = {"actualizar": actualizar, "validar": validar, "cambios": cambios,
+                "revisado": revisado, "abrir": abrir}
+    for nombre in comandos:
+        sub.add_parser(nombre)
+    args = parser.parse_args(argv)
+    try:
+        if args.cmd == "instalar":
+            return instalar(args.ruta, args.carpeta)
+        if args.cmd:
+            return comandos[args.cmd](AQUI)
+        return max([actualizar(AQUI), validar(AQUI), cambios(AQUI)])
+    except (Fallo, OSError) as e:
+        print("ERROR: %s" % e, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

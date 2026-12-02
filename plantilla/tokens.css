@@ -1,0 +1,40 @@
+/* Interfaz del lienzo: solo variables --me-*, para no depender del proyecto anfitrión. */
+:root {
+  color-scheme: light;
+  --me-fuente: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --me-fuente-mono: ui-monospace, Menlo, Consolas, monospace;
+  --me-lienzo: #E9EAEC; --me-panel: #FFFFFF;
+  --me-texto: #1B1D21; --me-texto-2: #4B505A;
+  --me-borde: #D8DADF; --me-borde-fuerte: #B4B8C0; --me-borde-control: #6A707C;
+  --me-acento: #2F5FD0; --me-acento-texto-solido: #FFFFFF; --me-acento-suave: #E3EBFC; --me-acento-texto: #1F47A8;
+  --me-aviso: #7A4B00; --me-aviso-fondo: #FFEFC7;
+  --me-error: #A3161A; --me-error-fondo: #FDE3E3;
+  --me-seleccion: #C81E8C;
+}
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --me-lienzo: #121316; --me-panel: #1B1D21;
+  --me-texto: #E8E9EC; --me-texto-2: #B6BAC3;
+  --me-borde: #30333A; --me-borde-fuerte: #4A4F59; --me-borde-control: #8A909D;
+  --me-acento: #8AAEFF; --me-acento-texto-solido: #0D1830; --me-acento-suave: #1E2C50; --me-acento-texto: #B7CCFF;
+  --me-aviso: #FFD27A; --me-aviso-fondo: #3F2E08;
+  --me-error: #FF9C9C; --me-error-fondo: #431719;
+  --me-seleccion: #FF6AC8;
+}
+
+/* Valores por defecto para los objetos. :where() no suma especificidad: el CSS del anfitrión siempre gana. */
+:where(:root) {
+  --fuente: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --fuente-mono: ui-monospace, Menlo, Consolas, monospace;
+  --bg-canvas: #F6F6F4; --bg-surface: #FFFFFF; --bg-surface-sub: #EFEFEC;
+  --border-subtle: #E0E0DB; --border-strong: #C2C2BA;
+  --text-primary: #1F1F1C; --text-secondary: #55554E;
+  --accent-solid: #3B6E8F; --accent-solid-fg: #FFFFFF;
+  --radius: 8px;
+}
+:where(html[data-theme="dark"]) {
+  --bg-canvas: #141413; --bg-surface: #1E1E1C; --bg-surface-sub: #282825;
+  --border-subtle: #34342F; --border-strong: #4E4E47;
+  --text-primary: #EBEBE6; --text-secondary: #BDBDB4;
+  --accent-solid: #8FC1DE; --accent-solid-fg: #0E2330;
+}

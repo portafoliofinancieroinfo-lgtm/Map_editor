@@ -1,0 +1,24 @@
+/* Tokens de la mini app de ejemplo (huerto casero inventado). */
+:root {
+  --bg-canvas: #F3F7F1;
+  --bg-surface: #FFFFFF;
+  --bg-surface-sub: #E8F0E4;
+  --border-subtle: #D6E2D0;
+  --border-strong: #B2C6A9;
+  --text-primary: #17240F;
+  --text-secondary: #485A3E;
+  --accent-solid: #3F7A2C;
+  --accent-solid-fg: #FFFFFF;
+  --radius: 10px;
+}
+[data-theme="dark"] {
+  --bg-canvas: #0F150C;
+  --bg-surface: #172012;
+  --bg-surface-sub: #202C19;
+  --border-subtle: #2D3D24;
+  --border-strong: #465D39;
+  --text-primary: #E7F0E1;
+  --text-secondary: #B5C6AA;
+  --accent-solid: #9AD284;
+  --accent-solid-fg: #10240A;
+}

@@ -1,0 +1,13 @@
+/* Clases de los objetos del mapa. Usan variables del anfitrión (valores por defecto en tokens.css). */
+.ej-boton { font: inherit; padding: .5em 1.1em; border-radius: var(--radius); border: 1px solid var(--accent-solid); background: var(--accent-solid); color: var(--accent-solid-fg); }
+.ej-boton.secundario { background: transparent; color: var(--text-primary); border-color: var(--border-strong); }
+.ej-boton:disabled { opacity: .5; }
+.ej-campo { display: grid; gap: 4px; max-width: 280px; }
+.ej-campo input { font: inherit; padding: .5em .7em; border-radius: var(--radius); border: 1px solid var(--border-strong); background: var(--bg-surface); color: var(--text-primary); }
+.ej-campo small { color: var(--text-secondary); }
+.ej-tarjeta { max-width: 300px; padding: 14px 16px; border-radius: var(--radius); border: 1px solid var(--border-subtle); background: var(--bg-surface); }
+.ej-tarjeta h3 { margin: 0 0 4px; font-size: 1.05em; }
+.ej-tarjeta p { margin: 0 0 12px; color: var(--text-secondary); }
+.ej-tabla { width: 100%; border-collapse: collapse; background: var(--bg-surface); }
+.ej-tabla :is(th, td) { text-align: left; padding: .5em .75em; border-bottom: 1px solid var(--border-subtle); }
+.ej-tabla th { background: var(--bg-surface-sub); }
