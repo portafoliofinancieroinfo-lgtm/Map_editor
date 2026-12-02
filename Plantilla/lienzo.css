@@ -9,6 +9,10 @@ body {
 .hueco { flex: 1; }
 #zoom { min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; }
 #aviso { color: var(--me-aviso); }
+.me-ctrl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.me-grupo { display: inline-flex; border: 1px solid var(--me-borde-control); border-radius: 6px; overflow: hidden; }
+.barra .me-grupo button { border: 0; border-radius: 0; }
+.barra .me-grupo button + button { border-left: 1px solid var(--me-borde-control); }
 
 :is(.barra, .panel, dialog, .titulo) :is(button, input, select, textarea) {
   font: inherit; color: inherit; background: var(--me-panel); border: 1px solid var(--me-borde-control); border-radius: 6px; padding: 4px 8px;
@@ -65,7 +69,56 @@ body {
 /* transform: contiene los position:fixed de los objetos dentro de su variante */
 .vcuerpo { position: relative; transform: translate(0); overflow: auto; padding: 4px; }
 .vcuerpo * { transition: none !important; }
-.vcuerpo .me-sel { outline: 2px solid var(--me-seleccion) !important; outline-offset: 1px; }
+.vcuerpo .me-sel, #vistaApp .me-sel { outline: 2px solid var(--me-seleccion) !important; outline-offset: 1px; }
+
+/* ---------- Vista interactiva App ---------- */
+#vistaApp {
+  grid-area: lienzo; overflow: auto; padding: 20px;
+  display: flex; justify-content: center; align-items: flex-start; min-height: 0;
+}
+#appContenedor {
+  position: relative; width: 100%; max-width: var(--me-app-ancho, 100%);
+  min-height: 100%; transition: max-width .2s ease;
+}
+#appMarco {
+  width: 100%; min-height: calc(100vh - 96px); padding: 0; overflow: hidden;
+  box-shadow: 0 8px 28px rgb(0 0 0 / .1);
+}
+#vistaApp.inspeccionando [data-slot="pantalla"] *, #vistaApp.inspeccionando .app-dialogo-cuerpo * { cursor: crosshair !important; }
+#vistaApp.inspeccionando [data-slot="pantalla"] *:hover, #vistaApp.inspeccionando .app-dialogo-cuerpo *:hover {
+  outline: 1px dashed var(--me-seleccion);
+}
+#appDialogo {
+  position: absolute; inset: 0; background: rgb(0 0 0 / .45);
+  display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 20;
+}
+.app-dialogo-caja {
+  width: min(520px, 100%); max-height: 90%; overflow: auto;
+  box-shadow: 0 16px 40px rgb(0 0 0 / .28); padding: 18px;
+}
+.app-dialogo-cabecera { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.app-dialogo-cabecera strong { font-size: 15px; }
+.app-dialogo-cerrar {
+  background: transparent; color: var(--text-primary); border: 1px solid var(--border-strong);
+  border-radius: var(--radius); padding: 2px 9px; cursor: pointer; font: inherit;
+}
+.app-shell-auto { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: calc(100vh - 98px); }
+.app-shell-auto nav {
+  background: var(--bg-surface); border-right: 1px solid var(--border-subtle);
+  padding: 14px; display: flex; flex-direction: column; gap: 6px;
+}
+.app-shell-auto nav button {
+  text-align: left; font: inherit; padding: 8px 10px; border-radius: var(--radius);
+  border: 1px solid transparent; background: transparent; color: var(--text-primary); cursor: pointer;
+}
+.app-shell-auto nav button.activo {
+  background: var(--accent-solid); color: var(--accent-solid-fg);
+}
+.app-shell-auto [data-slot="pantalla"] { padding: 20px; overflow: auto; }
+@media (max-width: 720px) {
+  .app-shell-auto { grid-template-columns: 1fr; }
+  .app-shell-auto nav { border-right: 0; border-bottom: 1px solid var(--border-subtle); flex-direction: row; flex-wrap: wrap; }
+}
 
 dialog { width: min(760px, 92vw); border: 1px solid var(--me-borde-fuerte); border-radius: 10px; }
 dialog textarea { width: 100%; margin-bottom: 8px; }

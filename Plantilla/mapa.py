@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Instalador y mantenimiento del mapa visual. Solo biblioteca estándar, sin red.
 
-Desde el repositorio:  python plantilla/mapa.py instalar RUTA_PROYECTO [--carpeta maps]
+Desde el repositorio:  python Plantilla/mapa.py instalar RUTA_PROYECTO [--carpeta maps]
 Ya instalado:          python maps/mapa.py [actualizar|validar|cambios|revisado|abrir]
 """
 import argparse
@@ -21,7 +21,13 @@ from urllib.parse import quote
 AQUI = Path(__file__).resolve().parent
 MOTOR = ("lienzo.js", "lienzo.css", "mapa.py", "AGENTES.md")  # se sobrescriben al reinstalar
 PROPIOS = ("index.html", "tokens.css", "estilos.css", "Abrir mapa.bat", "objetos/objetos.css")
-EJEMPLO = "objetos/01-ejemplo.js"  # solo en instalación nueva
+EJEMPLOS = (
+    "objetos/01-ejemplo.js",
+    "pantallas/00-app.js",
+    "pantallas/01-plantas.js",
+    "pantallas/02-riego.js",
+    "pantallas/03-ajustes.js",
+)  # solo en instalación nueva
 COMPONENTES = (".jsx", ".tsx", ".vue", ".svelte", ".html")
 OMITIR = {"node_modules", "dist", "build", "out", "vendor", "__pycache__", "venv", "env", "site-packages"}
 
@@ -60,7 +66,7 @@ def leer_config(mapa):
     if not archivo.is_file():
         raise Fallo("%s no es un mapa instalado (falta mapa.json). Usa: instalar RUTA_PROYECTO" % mapa)
     try:
-        c = json.loads(leer(archivo).lstrip("﻿"))
+        c = json.loads(leer(archivo).lstrip("\ufeff"))
         textos = lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v)
         c.setdefault("tokens", None)
         c.setdefault("ignorar", [])
@@ -125,7 +131,7 @@ def variables_css(ruta):
     return pares
 
 
-# ---------------------------------------------------------------- módulos y validación
+# ---------------------------------------------------------------- módulos, pantallas y validación
 
 REMOTO = re.compile(r"^(https?:|//)", re.I)
 URL_REMOTA = re.compile(r"(url\(\s*['\"]?|@import\s+['\"]|image-set\([^;]*?['\"])\s*(https?:|//)", re.I)
@@ -172,12 +178,14 @@ def errores_html(texto):
     return revisor.errores
 
 
-def parsear_modulo(texto):
+def parsear_llamada(texto, permitidas):
     hueco = re.compile(r"(\s+|/\*.*?\*/|//[^\n]*)*", re.S)
-    texto = texto.lstrip("﻿")
-    inicio = re.compile(r"MAPA\.modulo\(\s*").match(texto, hueco.match(texto).end())
+    texto = texto.lstrip("\ufeff")
+    nombres = "|".join(re.escape(n) for n in permitidas)
+    inicio = re.compile(r"MAPA\.(%s)\(\s*" % nombres).match(texto, hueco.match(texto).end())
     if not inicio:
-        raise ValueError("se esperaba MAPA.modulo(<JSON>);")
+        esperado = " o ".join("MAPA.%s(<JSON>);" % n for n in permitidas)
+        raise ValueError("se esperaba %s" % esperado)
 
     def no_estricto(c):
         raise ValueError("%s no es JSON estricto" % c)
@@ -186,7 +194,11 @@ def parsear_modulo(texto):
     cierre = re.compile(r"\s*\)\s*;?").match(texto, fin)
     if not cierre or hueco.match(texto, cierre.end()).end() != len(texto):
         raise ValueError("contenido inesperado después del JSON")
-    return datos
+    return inicio.group(1), datos
+
+
+def parsear_modulo(texto):
+    return parsear_llamada(texto, ("modulo",))[1]
 
 
 def revisar_modulos(mapa, archivos):
@@ -240,8 +252,83 @@ def revisar_modulos(mapa, archivos):
     return errores, avisos, objetos
 
 
+def revisar_pantallas(mapa, archivos):
+    """Valida archivos pantallas/*.js. Devuelve (errores, avisos, [(archivo, tipo, datos)])."""
+    raiz = mapa / leer_config(mapa)["raiz"]
+    errores, avisos, registros = [], [], []
+    vistos_pan, vistos_dlg = {}, {}
+    texto = lambda d, k: isinstance(d.get(k), str) and d[k].strip() != ""
+    for archivo in archivos:
+        donde = "pantallas/" + archivo.name
+        try:
+            tipo, datos = parsear_llamada(leer(archivo), ("app", "pantalla"))
+        except (ValueError, Fallo, OSError, RecursionError) as e:
+            errores.append("%s: %s" % (donde, e))
+            continue
+        if not isinstance(datos, dict):
+            errores.append("%s: se esperaba un objeto JSON" % donde)
+            continue
+        if tipo == "app":
+            fallos = []
+            for k in ("nombre", "inicio", "marco"):
+                if k in datos and not isinstance(datos[k], str):
+                    fallos.append("%s debe ser texto" % k)
+            if isinstance(datos.get("marco"), str):
+                fallos += ["marco: %s" % e for e in errores_html(datos["marco"])]
+            errores += ["%s: %s" % (donde, f) for f in fallos]
+            registros.append((archivo.name, tipo, datos))
+            continue
+
+        if not texto(datos, "id"):
+            errores.append("%s: falta id de pantalla" % donde)
+            continue
+        quien = "%s [%s]" % (donde, datos["id"])
+        fallos = []
+        if datos["id"] in vistos_pan:
+            fallos.append("id repetido (ya está en %s)" % vistos_pan[datos["id"]])
+        vistos_pan.setdefault(datos["id"], donde)
+        if not texto(datos, "nombre"):
+            fallos.append("falta nombre")
+        if not isinstance(datos.get("html"), str):
+            fallos.append("falta html")
+        else:
+            fallos += errores_html(datos["html"])
+        for k in ("grupo", "nota", "origen"):
+            if k in datos and not isinstance(datos[k], str):
+                fallos.append("%s debe ser texto" % k)
+        origen = datos.get("origen")
+        if isinstance(origen, str) and origen:
+            if not relativa_segura(origen):
+                fallos.append('origen debe ser relativo al proyecto y con "/": %s' % origen)
+            elif not (raiz / origen).exists():
+                avisos.append("%s: el origen no existe: %s" % (quien, origen))
+        if "dialogos" in datos:
+            dlgs = datos["dialogos"]
+            if not isinstance(dlgs, list):
+                fallos.append("dialogos debe ser una lista")
+                dlgs = []
+            for d in dlgs:
+                if not isinstance(d, dict) or not texto(d, "id") or not texto(d, "nombre") or not isinstance(d.get("html"), str):
+                    fallos.append("cada diálogo necesita id, nombre y html")
+                    continue
+                if d["id"] in vistos_dlg:
+                    fallos.append("diálogo '%s' repetido (ya está en %s)" % (d["id"], vistos_dlg[d["id"]]))
+                vistos_dlg.setdefault(d["id"], donde)
+                fallos += ["diálogo '%s': %s" % (d["id"], e) for e in errores_html(d["html"])]
+        errores += ["%s: %s" % (quien, f) for f in fallos]
+        registros.append((archivo.name, tipo, datos))
+    return errores, avisos, registros
+
+
 def modulos(mapa):
     return sorted((p for p in (mapa / "objetos").glob("*.js") if p.is_file()), key=lambda p: p.name)
+
+
+def pantallas(mapa):
+    carpeta = mapa / "pantallas"
+    if not carpeta.is_dir():
+        return []
+    return sorted((p for p in carpeta.glob("*.js") if p.is_file()), key=lambda p: p.name)
 
 
 def origen_de(objeto):
@@ -264,6 +351,41 @@ def muestra(nombre, valor):
     return ('<div style="display:flex;gap:8px;align-items:center;margin:4px 0">'
             '<span style="width:24px;height:24px;border:1px solid;%s"></span>'
             "<code>%s</code><small>%s</small></div>" % (fondo, nombre, html.escape(visible)))
+
+
+def pantalla_automatica(proyecto, componentes, tokens):
+    items_comp = "".join(
+        '<div style="border:1px solid var(--border-subtle);border-radius:var(--radius);padding:10px 12px;'
+        'background:var(--bg-surface)"><strong>%s</strong><div><small style="color:var(--text-secondary)">%s</small></div></div>'
+        % (html.escape(posixpath.splitext(posixpath.basename(r))[0]), html.escape(r))
+        for r in componentes
+    ) or "<p>No se detectaron componentes todavía.</p>"
+    items_tok = "".join(
+        '<div style="border:1px solid var(--border-subtle);border-radius:var(--radius);padding:10px 12px;'
+        'background:var(--bg-surface)"><code>%s</code> <small>(%d variables)</small></div>'
+        % (html.escape(r), len(pares))
+        for r, pares in tokens.items()
+    ) or "<p>No se detectaron archivos con variables CSS.</p>"
+    cuerpo = (
+        '<div style="display:grid;gap:14px" data-tab-grupo="auto">'
+        '<div><h2 style="margin:0 0 4px">%s</h2>'
+        '<p style="margin:0;color:var(--text-secondary)">Vista generada automáticamente. '
+        'Crea tus pantallas en <code>pantallas/*.js</code> para recrear los módulos navegables.</p></div>'
+        '<div style="display:flex;gap:8px;flex-wrap:wrap">'
+        '<button type="button" class="ej-boton activo" data-tab="componentes">Componentes (%d)</button>'
+        '<button type="button" class="ej-boton secundario" data-tab="tokens">Tokens CSS (%d)</button>'
+        "</div>"
+        '<div data-panel="componentes" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px">%s</div>'
+        '<div data-panel="tokens" hidden style="display:grid;gap:8px">%s</div>'
+        "</div>"
+    ) % (html.escape(proyecto), len(componentes), len(tokens), items_comp, items_tok)
+    return {
+        "id": "auto-inicio",
+        "nombre": "Resumen detectado",
+        "grupo": "Automático",
+        "nota": "Generada automáticamente. Desaparece al añadir pantallas propias en pantallas/.",
+        "html": cuerpo,
+    }
 
 
 def bloque(texto, nombre, lineas):
@@ -300,15 +422,21 @@ def actualizar(mapa):
         for r, pares in tokens.items() if pares and r not in cubiertos
     ]
     fichas_comp = []
+    componentes_rel = []
     for rel in archivos:
-        if rel.lower().endswith(COMPONENTES) and rel not in cubiertos:
-            nombre = posixpath.splitext(posixpath.basename(rel))[0]
-            cuerpo = ('<div style="border:1px dashed;padding:12px"><strong>%s</strong><br><small>%s</small>'
-                      "<br><em>pendiente de dibujar</em></div>" % (html.escape(nombre), html.escape(rel)))
-            fichas_comp.append(ficha("comp", rel, nombre, cuerpo, "pendiente"))
+        if rel.lower().endswith(COMPONENTES):
+            componentes_rel.append(rel)
+            if rel not in cubiertos:
+                nombre = posixpath.splitext(posixpath.basename(rel))[0]
+                cuerpo = ('<div style="border:1px dashed;padding:12px"><strong>%s</strong><br><small>%s</small>'
+                          "<br><em>pendiente de dibujar</em></div>" % (html.escape(nombre), html.escape(rel)))
+                fichas_comp.append(ficha("comp", rel, nombre, cuerpo, "pendiente"))
 
     # El bloque se calcula antes de escribir nada: un index.html sin marcadores no deja el mapa a medias
     bloque(bloque(index, "CSS", []), "OBJETOS", [])
+    if "<!-- MAPA:PANTALLAS -->" in index:
+        bloque(index, "PANTALLAS", [])
+
     for archivo, ident, titulo, fichas in (
             ("auto-00-tokens.js", "auto-tokens", "Tokens detectados", fichas_tokens),
             ("auto-90-componentes.js", "auto-componentes", "Componentes pendientes", fichas_comp)):
@@ -321,28 +449,47 @@ def actualizar(mapa):
         elif destino.exists():
             destino.unlink()
 
+    propios_pan = [p for p in pantallas(mapa) if not p.name.startswith("auto-")]
+    auto_pan = mapa / "pantallas" / "auto-00-app.js"
+    if propios_pan:
+        if auto_pan.exists():
+            auto_pan.unlink()
+    else:
+        pan = pantalla_automatica(config["proyecto"], componentes_rel, tokens)
+        escribir(auto_pan, "// Generado por mapa.py: no editar, se sobrescribe.\nMAPA.pantalla(%s);\n"
+                 % json.dumps(pan, ensure_ascii=False, indent=1))
+
     raiz = (mapa / config["raiz"]).resolve()
     enlaces = ['<link rel="stylesheet" href="%s">'
                % quote(Path(os.path.relpath(str(raiz / r), str(mapa))).as_posix()) for r in tokens]
     scripts = ['<script src="objetos/%s"></script>' % quote(p.name) for p in modulos(mapa)]
     index = bloque(bloque(index, "CSS", enlaces), "OBJETOS", scripts)
+    if "<!-- MAPA:PANTALLAS -->" in index:
+        scripts_pan = ['<script src="pantallas/%s"></script>' % quote(p.name) for p in pantallas(mapa)]
+        index = bloque(index, "PANTALLAS", scripts_pan)
     nombre = html.escape(config["proyecto"], quote=True)
     index = re.sub(r'(<html\b[^>]*?\sdata-proyecto=)"[^"]*"', lambda m: '%s"%s"' % (m[1], nombre), index, count=1)
     escribir(mapa / "index.html", index)
 
     if not (mapa / "estado.json").exists():
         escribir(mapa / "estado.json", a_json({"archivos": foto(archivos)}))
-    print("actualizar: %d CSS con tokens, %d componentes pendientes" % (len(tokens), len(fichas_comp)))
+    print("actualizar: %d CSS con tokens, %d componentes pendientes, %d pantallas"
+          % (len(tokens), len(fichas_comp), len(pantallas(mapa))))
     return 0
 
 
 def validar(mapa):
-    errores, avisos, objetos = revisar_modulos(mapa, modulos(mapa))
+    errores_obj, avisos_obj, objetos = revisar_modulos(mapa, modulos(mapa))
+    errores_pan, avisos_pan, regs_pan = revisar_pantallas(mapa, pantallas(mapa))
+    errores = errores_obj + errores_pan
+    avisos = avisos_obj + avisos_pan
     for a in avisos:
         print("aviso: " + a)
     for e in errores:
         print("ERROR: " + e)
-    print("validar: %d objetos, %d errores, %d avisos" % (len(objetos), len(errores), len(avisos)))
+    total_pan = sum(1 for _, tipo, _ in regs_pan if tipo == "pantalla")
+    print("validar: %d objetos, %d pantallas, %d errores, %d avisos"
+          % (len(objetos), total_pan, len(errores), len(avisos)))
     return 1 if errores else 0
 
 
@@ -355,6 +502,7 @@ def cambios(mapa):
         except (ValueError, KeyError, TypeError):
             raise Fallo("estado.json dañado; regenéralo con: revisado")
     _, _, objetos = revisar_modulos(mapa, modulos(mapa))
+    _, _, regs_pan = revisar_pantallas(mapa, pantallas(mapa))
     total = 0
     for rel in sorted(set(antes) | set(ahora)):
         if antes.get(rel) == ahora.get(rel):
@@ -362,6 +510,7 @@ def cambios(mapa):
         total += 1
         tipo = "nuevo" if rel not in antes else "borrado" if rel not in ahora else "modificado"
         ids = [o["id"] for _, o in objetos if origen_de(o) == rel]
+        ids += [p["id"] for _, t, p in regs_pan if t == "pantalla" and origen_de(p) == rel]
         print("%s: %s -> %s" % (tipo, rel, ", ".join(ids) or "(sin objetos)"))
     print("cambios: %d archivos" % total)
     return 1 if total else 0
@@ -382,7 +531,7 @@ def abrir(mapa):
 
 def instalar(proyecto, carpeta):
     if (AQUI / "mapa.json").exists():
-        raise Fallo("instalar se ejecuta desde el repositorio (plantilla/mapa.py), no desde un mapa instalado")
+        raise Fallo("instalar se ejecuta desde el repositorio (Plantilla/mapa.py), no desde un mapa instalado")
     raiz = Path(proyecto).resolve()
     if not raiz.is_dir():
         raise Fallo("No existe la carpeta del proyecto: %s" % raiz)
@@ -398,7 +547,7 @@ def instalar(proyecto, carpeta):
         leer_config(destino)
 
     copias = []
-    for rel in MOTOR + PROPIOS + ((EJEMPLO,) if nuevo else ()):
+    for rel in MOTOR + PROPIOS + (EJEMPLOS if nuevo else ()):
         origen, final = AQUI / rel, destino / rel
         if not origen.is_file():
             raise Fallo("Plantilla incompleta: falta %s" % origen)

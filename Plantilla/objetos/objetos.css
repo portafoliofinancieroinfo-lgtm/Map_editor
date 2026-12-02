@@ -1,0 +1,55 @@
+/* Clases de los objetos y pantallas del mapa. Usan variables del anfitrión (valores por defecto en tokens.css). */
+.ej-boton { font: inherit; padding: .5em 1.1em; border-radius: var(--radius); border: 1px solid var(--accent-solid); background: var(--accent-solid); color: var(--accent-solid-fg); cursor: pointer; }
+.ej-boton.secundario { background: transparent; color: var(--text-primary); border-color: var(--border-strong); }
+.ej-boton.activo { background: var(--accent-solid); color: var(--accent-solid-fg); border-color: var(--accent-solid); }
+.ej-boton:disabled { opacity: .5; cursor: not-allowed; }
+.ej-campo { display: grid; gap: 4px; max-width: 320px; }
+.ej-campo input, .ej-campo select { font: inherit; padding: .5em .7em; border-radius: var(--radius); border: 1px solid var(--border-strong); background: var(--bg-surface); color: var(--text-primary); }
+.ej-campo small { color: var(--text-secondary); }
+.ej-tarjeta { max-width: 320px; padding: 14px 16px; border-radius: var(--radius); border: 1px solid var(--border-subtle); background: var(--bg-surface); transition: border-color .15s, box-shadow .15s; }
+.ej-tarjeta h3 { margin: 0 0 4px; font-size: 1.05em; }
+.ej-tarjeta p { margin: 0 0 12px; color: var(--text-secondary); }
+.ej-tarjeta.regada { border-color: var(--accent-solid); background: var(--bg-surface-sub); }
+.ej-tabla { width: 100%; border-collapse: collapse; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius); overflow: hidden; }
+.ej-tabla :is(th, td) { text-align: left; padding: .55em .85em; border-bottom: 1px solid var(--border-subtle); }
+.ej-tabla th { background: var(--bg-surface-sub); }
+
+/* --- Demo interactiva de la App --- */
+.ej-app { display: grid; grid-template-columns: 230px minmax(0, 1fr); min-height: calc(100vh - 98px); background: var(--bg-canvas); color: var(--text-primary); }
+.ej-sidebar { background: var(--bg-surface); border-right: 1px solid var(--border-subtle); padding: 18px 14px; display: flex; flex-direction: column; gap: 14px; }
+.ej-marca { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.05em; padding: 4px 6px; }
+.ej-logo { width: 28px; height: 28px; border-radius: var(--radius); background: var(--accent-solid); color: var(--accent-solid-fg); display: grid; place-items: center; font-weight: 700; }
+.ej-nav { display: grid; gap: 4px; }
+.ej-nav-btn { display: flex; justify-content: space-between; align-items: center; text-align: left; font: inherit; padding: 9px 12px; border-radius: var(--radius); border: 1px solid transparent; background: transparent; color: var(--text-primary); cursor: pointer; }
+.ej-nav-btn:hover { background: var(--bg-surface-sub); }
+.ej-nav-btn.activo { background: var(--accent-solid); color: var(--accent-solid-fg); font-weight: 600; }
+.ej-nav-badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--bg-surface-sub); color: var(--text-secondary); }
+.ej-nav-btn.activo .ej-nav-badge { background: rgb(255 255 255 / .22); color: inherit; }
+.ej-sidebar-pie { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border-subtle); display: grid; gap: 8px; }
+.ej-main { display: flex; flex-direction: column; min-width: 0; }
+.ej-topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 22px; background: var(--bg-surface); border-bottom: 1px solid var(--border-subtle); }
+.ej-contenido { padding: 22px; display: grid; gap: 18px; align-content: start; }
+.ej-cabecera { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.ej-cabecera h1 { margin: 0; font-size: 1.35em; }
+.ej-cabecera p { margin: 2px 0 0; color: var(--text-secondary); }
+.ej-fila { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ej-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+.ej-kpi { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: 12px 14px; }
+.ej-kpi small { display: block; color: var(--text-secondary); }
+.ej-kpi strong { font-size: 1.45em; }
+.ej-grid-tarjetas { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
+.ej-grid-tarjetas .ej-tarjeta { max-width: none; display: grid; gap: 8px; }
+.ej-chip { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--bg-surface-sub); color: var(--text-secondary); border: 1px solid var(--border-subtle); }
+.ej-vacio { padding: 36px 20px; text-align: center; background: var(--bg-surface); border: 1px dashed var(--border-strong); border-radius: var(--radius); }
+.ej-switch { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 14px; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius); }
+.ej-switch-btn { width: 42px; height: 24px; border-radius: 999px; border: 1px solid var(--border-strong); background: var(--bg-surface-sub); position: relative; cursor: pointer; padding: 0; }
+.ej-switch-btn::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: var(--text-secondary); transition: transform .15s; }
+.ej-switch-btn.prendido { background: var(--accent-solid); border-color: var(--accent-solid); }
+.ej-switch-btn.prendido::after { transform: translateX(18px); background: var(--accent-solid-fg); }
+.ej-estado-badge { padding: 2px 8px; border-radius: var(--radius); font-size: 12px; background: var(--bg-surface-sub); }
+.ej-form { display: grid; gap: 12px; }
+.ej-acciones-modal { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+@media (max-width: 720px) {
+  .ej-app { grid-template-columns: 1fr; }
+  .ej-sidebar { border-right: 0; border-bottom: 1px solid var(--border-subtle); }
+}

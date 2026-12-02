@@ -1,0 +1,749 @@
+/* Motor del mapa visual (Catálogo + App interactiva). Sin dependencias; funciona con file://. */
+(function () {
+  'use strict';
+
+  const CLAVE = 'map-editor-v1:' + document.documentElement.dataset.proyecto;
+  const PROPS = [ // [propiedad CSS, etiqueta, es color]
+    ['color', 'Color', true], ['background-color', 'Fondo', true], ['border', 'Borde'],
+    ['border-radius', 'Radio'], ['font-size', 'Tamaño']
+  ];
+  const $ = (id) => document.getElementById(id);
+  const raiz = document.documentElement;
+  const lienzo = $('lienzo'), mundo = $('mundo'), inspector = $('inspector');
+  const vistaApp = $('vistaApp'), appContenedor = $('appContenedor');
+  const appMarco = $('appMarco'), appDialogo = $('appDialogo');
+
+  /* Crea nodos; todo texto entra como nodo de texto, así lo escrito por el usuario queda escapado. */
+  function h(etiqueta, attrs, ...hijos) {
+    const n = document.createElement(etiqueta);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+      else if (v !== undefined && v !== false) n.setAttribute(k, v === true ? '' : v);
+    }
+    n.append(...hijos.flat(Infinity).filter((x) => x !== null && x !== undefined && x !== false));
+    return n;
+  }
+  const plano = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const avisar = (t) => { $('aviso').textContent = t; };
+
+  /* ---------- datos ---------- */
+  const modulos = ((window.MAPA && window.MAPA.modulos) || []).filter(Boolean)
+    .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  const objetos = new Map();
+  modulos.forEach((m) => (m.objetos || []).forEach((o) => objetos.set(String(o.id), o)));
+
+  const appConfig = (window.MAPA && window.MAPA.appConfig) || null;
+  const pantallas = ((window.MAPA && window.MAPA.pantallas) || []).filter(Boolean)
+    .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  const mapaPantallas = new Map();
+  const mapaDialogos = new Map();
+  pantallas.forEach((p) => {
+    const pid = String(p.id);
+    mapaPantallas.set(pid, p);
+    (p.dialogos || []).forEach((d) => mapaDialogos.set(String(d.id), { ...d, pantallaId: pid }));
+  });
+
+  const datos = { comentarios: [], ediciones: [] };
+  try {
+    const crudo = localStorage.getItem(CLAVE);
+    if (crudo) {
+      try { Object.assign(datos, JSON.parse(crudo)); }
+      catch { localStorage.setItem(CLAVE + '-danado', crudo); avisar('Datos guardados ilegibles; se conservó una copia.'); }
+    }
+  } catch { avisar('Sin almacenamiento: los cambios se perderán al cerrar.'); }
+
+  function guardar() {
+    try { localStorage.setItem(CLAVE, JSON.stringify(datos)); }
+    catch { avisar('No se pudo guardar. Use "Copiar cambios" antes de cerrar.'); }
+    contar();
+  }
+
+  const estilo = () => raiz.dataset.estilo;
+  const tema = () => raiz.dataset.theme;
+  const nombreContexto = (x) => `${x.estilo === 'actual' ? 'Actual' : x.estilo}, ${x.tema === 'dark' ? 'oscuro' : 'claro'}`;
+  const nombreVariante = (id, vi) => objetos.get(id)?.variantes?.[vi]?.nombre || `Variante ${vi + 1}`;
+  const esPantalla = (x) => x && x.tipo === 'pantalla';
+
+  /* ---------- elementos dentro de una variante o pantalla ---------- */
+  const firma = (el) => el.tagName.toLowerCase() + [...el.classList].filter((c) => c !== 'me-sel').map((c) => '.' + c).join('');
+  function ruta(el, cuerpo) {
+    const r = [];
+    for (; el && el !== cuerpo; el = el.parentElement) r.unshift([...el.parentElement.children].indexOf(el));
+    return r.join('.');
+  }
+  const porRuta = (cuerpo, r) => (r === '' ? cuerpo : r.split('.').reduce((n, i) => n && n.children[i], cuerpo));
+  const cuerpoDe = (id, vi) => [...mundo.querySelectorAll('.vcuerpo')].find((c) => c.dataset.obj === id && +c.dataset.vi === vi);
+  const slotPantalla = () => appMarco.querySelector('[data-slot="pantalla"]') || appMarco;
+  const cuerpoDialogo = () => appDialogo.querySelector('.app-dialogo-cuerpo');
+
+  let vistaActual = datos.vista && (datos.vista === 'app' || datos.vista === 'catalogo')
+    ? datos.vista
+    : (pantallas.length ? 'app' : 'catalogo');
+  let modoApp = 'navegar'; // 'navegar' | 'inspeccionar'
+  let pantallaActiva = (datos.pantallaActiva && mapaPantallas.has(datos.pantallaActiva))
+    ? datos.pantallaActiva
+    : ((appConfig?.inicio && mapaPantallas.has(appConfig.inicio)) ? appConfig.inicio : (pantallas[0] ? String(pantallas[0].id) : null));
+  let dialogoActivo = null;
+
+  const cuerpoDeSel = (s) => {
+    if (!s) return null;
+    if (esPantalla(s)) {
+      if (s.dialogo) return dialogoActivo === s.dialogo ? cuerpoDialogo() : null;
+      return pantallaActiva === s.pantalla ? slotPantalla() : null;
+    }
+    return cuerpoDe(s.obj, s.vi);
+  };
+  const mismoElemento = (a, b) => Boolean(
+    a && b && (a.tipo || 'obj') === (b.tipo || 'obj')
+    && a.obj === b.obj && a.vi === b.vi
+    && a.pantalla === b.pantalla && a.dialogo === b.dialogo
+    && a.ruta === b.ruta && a.firma === b.firma
+  );
+  const delContexto = (x) => x.estilo === estilo() && x.tema === tema();
+
+  function aplicarEdiciones(cuerpo, filtro) {
+    if (!cuerpo) return;
+    datos.ediciones.filter((e) => delContexto(e) && filtro(e)).forEach((e) => {
+      const el = porRuta(cuerpo, e.ruta);
+      if (el && firma(el) === e.firma) el.style.setProperty(e.prop, e.despues, 'important');
+    });
+  }
+
+  function pintarVariante(cuerpo) {
+    const id = cuerpo.dataset.obj, vi = +cuerpo.dataset.vi;
+    cuerpo.innerHTML = objetos.get(id).variantes[vi].html || ''; // html de objetos/*.js: código propio
+    aplicarEdiciones(cuerpo, (e) => !esPantalla(e) && e.obj === id && e.vi === vi);
+  }
+
+  /* ---------- lienzo (Catálogo) ---------- */
+  function construir() {
+    if (!modulos.length) mundo.append(h('p', { class: 'vacio' }, 'No se cargó ningún módulo. Revise la carpeta objetos/.'));
+    modulos.forEach((m) => {
+      const rejilla = h('div', { class: 'rejilla' });
+      (m.objetos || []).forEach((o) => {
+        const id = String(o.id);
+        const marco = h('div', { class: 'marco' }, o.nota && h('p', {}, o.nota));
+        (o.variantes || []).forEach((v, vi) => marco.append(h('div', { class: 'variante' },
+          h('small', {}, nombreVariante(id, vi)), h('div', { class: 'vcuerpo', 'data-obj': id, 'data-vi': vi }))));
+        rejilla.append(h('article', { class: 'tarjeta', 'data-obj': id },
+          h('div', { class: 'titulo' }, h('button', { type: 'button', onclick: () => seleccionar({ obj: id }) }, `${id} · ${o.nombre}`),
+            h('span', { class: 'cuenta', 'data-cuenta': id })), marco));
+      });
+      mundo.append(h('section', { class: 'frame' }, h('h2', {}, `${m.id} · ${m.nombre}`), rejilla));
+    });
+    mundo.querySelectorAll('.vcuerpo').forEach(pintarVariante);
+    // lo que no cabe en una columna (tablas, bloques web) ocupa las dos
+    [...mundo.querySelectorAll('.tarjeta')]
+      .filter((t) => [...t.querySelectorAll('.vcuerpo')].some((c) => c.scrollWidth > c.clientWidth + 1))
+      .forEach((t) => t.classList.add('ancha'));
+  }
+
+  /* ---------- vista App interactiva ---------- */
+  function pintarApp() {
+    if (!pantallas.length) {
+      appMarco.replaceChildren(h('div', { class: 'vacio' },
+        h('h2', {}, 'Sin pantallas definidas'),
+        h('p', {}, 'Cree archivos en pantallas/*.js con MAPA.pantalla(...) o ejecute python maps/mapa.py actualizar.')));
+      return;
+    }
+    if (!pantallaActiva || !mapaPantallas.has(pantallaActiva)) pantallaActiva = String(pantallas[0].id);
+    const pan = mapaPantallas.get(pantallaActiva);
+
+    if (appConfig?.marco) {
+      appMarco.innerHTML = appConfig.marco; // html de pantallas/*.js: código propio
+    } else {
+      appMarco.replaceChildren(
+        h('div', { class: 'app-shell-auto' },
+          h('nav', { 'aria-label': 'Módulos' },
+            pantallas.map((p) => h('button', { type: 'button', 'data-ir': String(p.id) }, p.nombre))),
+          h('div', { 'data-slot': 'pantalla' }))
+      );
+    }
+
+    const slot = slotPantalla();
+    slot.innerHTML = pan.html || ''; // html de pantallas/*.js: código propio
+    appMarco.querySelectorAll('[data-ir]').forEach((btn) => {
+      const activo = btn.dataset.ir === pantallaActiva;
+      btn.classList.toggle('activo', activo);
+      if (activo) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    });
+    aplicarEdiciones(slot, (e) => esPantalla(e) && e.pantalla === pantallaActiva && !e.dialogo);
+    pintarDialogo();
+  }
+
+  function pintarDialogo() {
+    if (!dialogoActivo || !mapaDialogos.has(dialogoActivo)) {
+      appDialogo.hidden = true;
+      appDialogo.replaceChildren();
+      return;
+    }
+    const dlg = mapaDialogos.get(dialogoActivo);
+    const cuerpo = h('div', { class: 'app-dialogo-cuerpo' });
+    cuerpo.innerHTML = dlg.html || ''; // html de pantallas/*.js: código propio
+    const caja = h('div', { class: 'marco app-dialogo-caja', role: 'dialog', 'aria-label': dlg.nombre },
+      h('div', { class: 'app-dialogo-cabecera' },
+        h('strong', {}, dlg.nombre),
+        h('button', { type: 'button', class: 'app-dialogo-cerrar', 'data-cerrar': 'true', 'aria-label': 'Cerrar' }, '×')),
+      cuerpo);
+    appDialogo.replaceChildren(caja);
+    appDialogo.hidden = false;
+    aplicarEdiciones(cuerpo, (e) => esPantalla(e) && e.dialogo === dialogoActivo);
+  }
+
+  function irPantalla(id) {
+    if (!mapaPantallas.has(id)) return;
+    pantallaActiva = id;
+    datos.pantallaActiva = id;
+    dialogoActivo = null;
+    guardar();
+    pintarApp();
+    if (vistaActual === 'app') {
+      seleccionar({ tipo: 'pantalla', pantalla: id });
+    }
+  }
+
+  function abrirDialogo(id) {
+    if (!mapaDialogos.has(id)) return;
+    dialogoActivo = id;
+    pintarDialogo();
+    if (vistaActual === 'app') {
+      seleccionar({ tipo: 'pantalla', pantalla: mapaDialogos.get(id).pantallaId, dialogo: id });
+    }
+  }
+
+  function cerrarDialogo() {
+    if (!dialogoActivo) return;
+    dialogoActivo = null;
+    pintarDialogo();
+    if (vistaActual === 'app') {
+      seleccionar({ tipo: 'pantalla', pantalla: pantallaActiva });
+    }
+  }
+
+  function activarPestana(btn) {
+    const valor = btn.dataset.tab;
+    const grupo = btn.closest('[data-tab-grupo]') || btn.parentElement?.parentElement || appMarco;
+    grupo.querySelectorAll('[data-tab]').forEach((t) => {
+      if ((t.closest('[data-tab-grupo]') || t.parentElement?.parentElement || appMarco) !== grupo) return;
+      const activo = t.dataset.tab === valor;
+      t.classList.toggle('activo', activo);
+      t.classList.toggle('secundario', !activo);
+      t.setAttribute('aria-selected', activo ? 'true' : 'false');
+    });
+    grupo.querySelectorAll('[data-panel]').forEach((p) => {
+      if ((p.closest('[data-tab-grupo]') || p.parentElement?.parentElement || appMarco) !== grupo) return;
+      p.hidden = p.dataset.panel !== valor;
+    });
+  }
+
+  function activarEstado(btn) {
+    const valor = btn.dataset.estado;
+    const grupo = btn.closest('[data-estado-grupo]') || appMarco;
+    grupo.querySelectorAll('[data-estado]').forEach((b) => {
+      if ((b.closest('[data-estado-grupo]') || appMarco) !== grupo) return;
+      const activo = b.dataset.estado === valor;
+      b.classList.toggle('activo', activo);
+      b.classList.toggle('secundario', !activo);
+      b.setAttribute('aria-pressed', activo ? 'true' : 'false');
+    });
+    grupo.querySelectorAll('[data-si-estado]').forEach((b) => {
+      if ((b.closest('[data-estado-grupo]') || appMarco) !== grupo) return;
+      b.hidden = b.dataset.siEstado !== valor;
+    });
+  }
+
+  function aplicarToggle(btn) {
+    const clase = btn.dataset.toggle;
+    if (!clase) return;
+    const objetivo = btn.dataset.objetivo ? vistaApp.querySelector(btn.dataset.objetivo) : btn;
+    if (!objetivo) return;
+    const activo = objetivo.classList.toggle(clase);
+    btn.setAttribute('aria-pressed', activo ? 'true' : 'false');
+  }
+
+  vistaApp.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    if (modoApp !== 'inspeccionar' && !e.altKey) return;
+    const dlgCuerpo = e.target.closest('.app-dialogo-cuerpo');
+    const slot = !dlgCuerpo && e.target.closest('[data-slot="pantalla"]');
+    const cuerpo = dlgCuerpo || slot;
+    if (!cuerpo) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (dlgCuerpo && dialogoActivo) {
+      const dlg = mapaDialogos.get(dialogoActivo);
+      const r = e.target === cuerpo ? '' : ruta(e.target, cuerpo);
+      seleccionar({ tipo: 'pantalla', pantalla: dlg.pantallaId, dialogo: dialogoActivo, ruta: r, firma: firma(e.target) });
+    } else if (pantallaActiva) {
+      const r = e.target === cuerpo ? '' : ruta(e.target, cuerpo);
+      seleccionar({ tipo: 'pantalla', pantalla: pantallaActiva, ruta: r, firma: firma(e.target) });
+    }
+  });
+
+  vistaApp.addEventListener('click', (e) => {
+    const enlace = e.target.closest('a[href], button[type="submit"]');
+    if (enlace) e.preventDefault();
+
+    if (modoApp === 'inspeccionar' || e.altKey) {
+      if (e.target.closest('.app-dialogo-cuerpo, [data-slot="pantalla"]')) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+    }
+
+    if (e.target === appDialogo || e.target.closest('[data-cerrar]')) {
+      cerrarDialogo();
+      return;
+    }
+    const ir = e.target.closest('[data-ir]');
+    if (ir) { irPantalla(ir.dataset.ir); return; }
+
+    const dlg = e.target.closest('[data-dialogo]');
+    if (dlg) { abrirDialogo(dlg.dataset.dialogo); return; }
+
+    const tab = e.target.closest('[data-tab]');
+    if (tab) { activarPestana(tab); return; }
+
+    const est = e.target.closest('[data-estado]');
+    if (est) { activarEstado(est); return; }
+
+    const tog = e.target.closest('[data-toggle]');
+    if (tog) { aplicarToggle(tog); }
+  });
+
+  vistaApp.addEventListener('submit', (e) => { e.preventDefault(); });
+
+  /* ---------- paneo y zoom (Catálogo) ---------- */
+  const vista = { x: 40, y: 40, z: 1 };
+  function aplicarVista() {
+    mundo.style.transform = `translate(${vista.x}px, ${vista.y}px) scale(${vista.z})`;
+    $('zoom').textContent = Math.round(vista.z * 100) + '%';
+  }
+  const limitar = (z) => Math.min(4, Math.max(0.05, z));
+  function zoomEn(factor, mx = lienzo.clientWidth / 2, my = lienzo.clientHeight / 2) {
+    const z = limitar(vista.z * factor);
+    vista.x = mx - (mx - vista.x) * z / vista.z;
+    vista.y = my - (my - vista.y) * z / vista.z;
+    vista.z = z;
+    aplicarVista();
+  }
+  function ajustar() {
+    const w = mundo.offsetWidth || 1, alto = mundo.offsetHeight || 1;
+    vista.z = limitar(Math.min(1, (lienzo.clientWidth - 60) / w, (lienzo.clientHeight - 60) / alto));
+    vista.x = (lienzo.clientWidth - w * vista.z) / 2;
+    vista.y = 30;
+    aplicarVista();
+  }
+  function centrar(id) {
+    const t = [...mundo.querySelectorAll('.tarjeta')].find((n) => n.dataset.obj === id);
+    if (!t) return;
+    const r = t.getBoundingClientRect(), m = mundo.getBoundingClientRect();
+    const x = (r.left - m.left) / vista.z, y = (r.top - m.top) / vista.z, w = r.width / vista.z, alto = r.height / vista.z;
+    vista.z = limitar(Math.max(0.5, Math.min(1, (lienzo.clientWidth - 60) / w, (lienzo.clientHeight - 60) / alto)));
+    vista.x = lienzo.clientWidth / 2 - (x + w / 2) * vista.z;
+    vista.y = Math.max(30, (lienzo.clientHeight - alto * vista.z) / 2) - y * vista.z;
+    aplicarVista();
+  }
+
+  let arrastre = null, espacio = false;
+  const marcarEspacio = (v) => { espacio = v; lienzo.classList.toggle('espacio', v); };
+  lienzo.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const r = lienzo.getBoundingClientRect();
+    zoomEn(Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015)), e.clientX - r.left, e.clientY - r.top);
+  }, { passive: false });
+  lienzo.addEventListener('pointerdown', (e) => {
+    if (espacio || e.button === 1 || (e.button === 0 && !e.target.closest('.tarjeta'))) {
+      e.preventDefault();
+      arrastre = { x: e.clientX - vista.x, y: e.clientY - vista.y, x0: e.clientX, y0: e.clientY, fondo: !espacio && e.button === 0 };
+      lienzo.setPointerCapture(e.pointerId);
+      lienzo.classList.add('arrastrando');
+      return;
+    }
+    // se selecciona en pointerdown porque los controles deshabilitados no emiten click
+    const cuerpo = e.button === 0 && e.target.closest('.vcuerpo');
+    if (cuerpo) {
+      const vi = +cuerpo.dataset.vi, el = e.target;
+      seleccionar(el === cuerpo ? { obj: cuerpo.dataset.obj, vi } : { obj: cuerpo.dataset.obj, vi, ruta: ruta(el, cuerpo), firma: firma(el) });
+    }
+  });
+  lienzo.addEventListener('pointermove', (e) => {
+    if (!arrastre) return;
+    vista.x = e.clientX - arrastre.x;
+    vista.y = e.clientY - arrastre.y;
+    aplicarVista();
+  });
+  const soltar = (e) => {
+    if (arrastre?.fondo && e.type === 'pointerup' && Math.hypot(e.clientX - arrastre.x0, e.clientY - arrastre.y0) < 3) seleccionar(null);
+    arrastre = null;
+    lienzo.classList.remove('arrastrando');
+  };
+  lienzo.addEventListener('pointerup', soltar);
+  lienzo.addEventListener('pointercancel', soltar);
+  lienzo.addEventListener('scroll', () => { lienzo.scrollTop = lienzo.scrollLeft = 0; }); // el foco no debe desplazar el visor
+
+  /* Los objetos son muestras: ni navegan, ni envían, ni reciben foco con el ratón. */
+  for (const tipo of ['click', 'auxclick', 'dblclick', 'submit', 'mousedown', 'dragstart', 'keydown']) {
+    mundo.addEventListener(tipo, (e) => {
+      if (!e.target.closest('.vcuerpo') || (tipo === 'keydown' && e.key !== 'Enter')) return;
+      e.preventDefault();
+      e.stopPropagation();
+    }, true);
+  }
+  document.addEventListener('keydown', (e) => {
+    if ($('dlgCambios').open) return;
+    if (e.key === 'Escape') {
+      if (vistaActual === 'app' && dialogoActivo) { cerrarDialogo(); return; }
+      seleccionar(vistaActual === 'app' && pantallaActiva ? { tipo: 'pantalla', pantalla: pantallaActiva } : null);
+    }
+    if (vistaActual !== 'catalogo' || e.code !== 'Space' || e.target.closest('.barra, .panel, .titulo')) return;
+    e.preventDefault();
+    marcarEspacio(true);
+  });
+  document.addEventListener('keyup', (e) => { if (e.code === 'Space' && espacio) { e.preventDefault(); marcarEspacio(false); } });
+  window.addEventListener('blur', () => marcarEspacio(false));
+
+  /* ---------- selección e inspector ---------- */
+  let sel = null;
+  function elementoSel() {
+    if (!sel || sel.ruta === undefined) return null;
+    const c = cuerpoDeSel(sel), el = c && porRuta(c, sel.ruta);
+    return el && firma(el) === sel.firma ? el : null;
+  }
+  function marcar() {
+    document.querySelectorAll('.me-sel').forEach((n) => n.classList.remove('me-sel'));
+    elementoSel()?.classList.add('me-sel');
+    document.querySelectorAll('.tarjeta, .capas-obj').forEach((n) => {
+      const activo = esPantalla(sel)
+        ? (sel.dialogo ? n.dataset.dlg === sel.dialogo : n.dataset.pan === sel.pantalla)
+        : n.dataset.obj === sel?.obj;
+      n.classList.toggle(n.classList.contains('tarjeta') ? 'activa' : 'activo', Boolean(activo));
+    });
+  }
+  function seleccionar(s) {
+    sel = s;
+    marcar();
+    inspeccionar();
+  }
+
+  const pincel = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+  function aHex(valor) { // cualquier color CSS (rgb, oklch...) a #rrggbb
+    pincel.clearRect(0, 0, 1, 1);
+    pincel.fillStyle = '#000';
+    pincel.fillStyle = valor;
+    pincel.fillRect(0, 0, 1, 1);
+    return '#' + [...pincel.getImageData(0, 0, 1, 1).data].slice(0, 3).map((n) => n.toString(16).padStart(2, '0')).join('');
+  }
+  function calculado(el, prop) {
+    const cs = getComputedStyle(el);
+    return cs.getPropertyValue(prop) || (prop === 'border' ? cs.getPropertyValue('border-top') : '');
+  }
+
+  function repintarSeleccion() {
+    if (!sel) return;
+    if (esPantalla(sel)) {
+      if (sel.dialogo) pintarDialogo();
+      else pintarApp();
+    } else {
+      const c = cuerpoDe(sel.obj, sel.vi);
+      if (c) pintarVariante(c);
+    }
+  }
+
+  function editar(prop, valor) { // devuelve false si el valor no es CSS válido
+    const el = elementoSel();
+    valor = valor.trim();
+    if (!el || (valor && !CSS.supports(prop, valor))) return false;
+    const i = datos.ediciones.findIndex((e) => mismoElemento(e, sel) && delContexto(e) && e.prop === prop);
+    const previa = datos.ediciones[i];
+    const antes = previa ? previa.antes : calculado(el, prop);
+    if (i >= 0) datos.ediciones.splice(i, 1);
+    if (valor) datos.ediciones.push({ ...sel, estilo: estilo(), tema: tema(), prop, antes, despues: valor });
+    guardar();
+    repintarSeleccion();
+    marcar();
+    return true;
+  }
+  function quitarEdicion(ed) {
+    datos.ediciones.splice(datos.ediciones.indexOf(ed), 1);
+    guardar();
+    if (esPantalla(ed)) {
+      if (ed.dialogo) pintarDialogo(); else pintarApp();
+    } else {
+      const c = cuerpoDe(ed.obj, ed.vi);
+      if (c) pintarVariante(c);
+    }
+    seleccionar(sel);
+  }
+
+  function campo(el, [prop, etiqueta, esColor]) {
+    const actual = calculado(el, prop);
+    const texto = h('input', { type: 'text', value: actual, 'aria-label': etiqueta });
+    const cambiar = (v) => {
+      if (editar(prop, v)) inspeccionar();
+      else texto.setAttribute('aria-invalid', 'true');
+    };
+    texto.addEventListener('change', () => cambiar(texto.value));
+    const muestra = esColor && h('input', { type: 'color', value: aHex(actual), 'aria-label': `Elegir ${etiqueta.toLowerCase()}` });
+    if (muestra) muestra.addEventListener('change', () => cambiar(muestra.value));
+    return h('div', { class: 'campo' }, h('span', {}, etiqueta), texto, muestra);
+  }
+
+  const lista = (pares) => h('dl', {}, pares.map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
+  const donde = (x) => {
+    if (esPantalla(x)) {
+      const dlg = x.dialogo && mapaDialogos.get(x.dialogo)?.nombre;
+      return [dlg ? `Diálogo ${dlg}` : null, x.firma, nombreContexto(x)].filter(Boolean).join(' · ');
+    }
+    return [x.vi !== undefined && nombreVariante(x.obj, x.vi), x.firma, nombreContexto(x)].filter(Boolean).join(' · ');
+  };
+  const nota = (x, texto, etiqueta, alQuitar) => h('div', { class: 'nota' },
+    h('button', { type: 'button', 'aria-label': etiqueta, title: etiqueta, onclick: alQuitar }, '×'), h('small', {}, donde(x)), texto);
+
+  function inspeccionar() {
+    if (!sel) {
+      inspector.replaceChildren(
+        h('p', {}, vistaActual === 'app'
+          ? 'Navegue por los módulos haciendo clic. Cambie a "Inspeccionar" (o use Alt+clic) para editar estilos y comentar.'
+          : 'Seleccione un objeto en las capas o un elemento en el lienzo.'),
+        vistaActual === 'catalogo' && h('p', {}, 'Arrastre el fondo (o espacio y arrastrar) para moverse; use la rueda para acercar.')
+      );
+      return;
+    }
+
+    let titulo, fichaDatos, coincideItem;
+    if (esPantalla(sel)) {
+      const p = mapaPantallas.get(sel.pantalla);
+      const d = sel.dialogo && mapaDialogos.get(sel.dialogo);
+      if (!p) { inspector.replaceChildren(h('p', {}, 'Pantalla no disponible.')); return; }
+      titulo = d ? `Diálogo · ${d.nombre}` : `${p.id} · ${p.nombre}`;
+      fichaDatos = [
+        ['Pantalla', `${p.id} · ${p.nombre}`],
+        ...(d ? [['Diálogo', `${d.id} · ${d.nombre}`]] : []),
+        ['Grupo', p.grupo || '—'],
+        ['Origen', p.origen || '—']
+      ];
+      coincideItem = (x) => esPantalla(x) && x.pantalla === sel.pantalla && (sel.dialogo ? x.dialogo === sel.dialogo : !x.dialogo);
+    } else {
+      const o = objetos.get(sel.obj);
+      if (!o) { inspector.replaceChildren(h('p', {}, 'Objeto no disponible.')); return; }
+      titulo = `${sel.obj} · ${o.nombre}`;
+      fichaDatos = [
+        ['ID', sel.obj], ['Nombre', o.nombre], ['Origen', o.origen || '—'],
+        ['Apps', (o.apps || []).join(', ') || '—'],
+        ...(sel.vi !== undefined ? [['Variante', nombreVariante(sel.obj, sel.vi)]] : [])
+      ];
+      coincideItem = (x) => !esPantalla(x) && x.obj === sel.obj;
+    }
+
+    const el = elementoSel();
+    const escala = vistaActual === 'catalogo' ? vista.z : 1;
+    const partes = [h('h2', {}, titulo), lista(fichaDatos)];
+    if (el) {
+      const r = el.getBoundingClientRect();
+      partes.push(h('h3', {}, `Elemento ${sel.firma}`),
+        lista([['Fuente', calculado(el, 'font-family')], ['Medida', `${Math.round(r.width / escala)} × ${Math.round(r.height / escala)} px`]]),
+        h('h3', {}, 'Estilos calculados (vaciar un campo quita la edición)'), ...PROPS.map((prop) => campo(el, prop)));
+    } else if (esPantalla(sel)) {
+      partes.push(h('p', {}, 'Active "Inspeccionar" (o mantenga Alt+clic) y pulse cualquier elemento de la pantalla para editarlo.'));
+    }
+
+    const ediciones = datos.ediciones.filter(coincideItem);
+    if (ediciones.length) {
+      partes.push(h('h3', {}, 'Ediciones'),
+        ...ediciones.map((e) => nota(e, `${e.prop}: ${e.antes} -> ${e.despues}`, 'Quitar edición', () => quitarEdicion(e))));
+    }
+    const caja = h('textarea', { rows: 3, 'aria-label': 'Nuevo comentario', placeholder: 'Escriba un comentario sobre este diseño' });
+    const agregar = () => {
+      const texto = caja.value.trim();
+      if (!texto) return;
+      datos.comentarios.push({ ...sel, estilo: estilo(), tema: tema(), texto });
+      guardar();
+      inspeccionar();
+    };
+    caja.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) agregar(); });
+    partes.push(h('h3', {}, 'Comentarios'),
+      ...datos.comentarios.filter(coincideItem).map((c) => nota(c, c.texto, 'Borrar comentario', () => {
+        if (!confirm('¿Borrar este comentario?')) return;
+        datos.comentarios.splice(datos.comentarios.indexOf(c), 1);
+        guardar();
+        inspeccionar();
+      })),
+      caja, h('button', { type: 'button', class: 'principal', onclick: agregar }, 'Comentar'));
+    inspector.replaceChildren(...partes);
+  }
+
+  /* ---------- capas ---------- */
+  function construirCapas() {
+    if (vistaActual === 'app') {
+      const grupos = new Map();
+      pantallas.forEach((p) => {
+        const g = p.grupo || 'Pantallas';
+        if (!grupos.has(g)) grupos.set(g, []);
+        grupos.get(g).push(p);
+      });
+      const bloques = [...grupos.entries()].map(([nombreGrupo, listaPan]) =>
+        h('details', { open: true }, h('summary', {}, nombreGrupo),
+          listaPan.map((p) => h('button', {
+            type: 'button', class: 'capas-obj', 'data-pan': p.id, 'data-busca': plano(`${p.id} ${p.nombre} ${p.grupo || ''}`),
+            onclick: () => irPantalla(String(p.id))
+          }, h('b', {}, p.id), h('span', {}, p.nombre), h('span', { class: 'cuenta', 'data-cuenta': `pan:${p.id}` })))));
+      if (mapaDialogos.size) {
+        bloques.push(h('details', { open: true }, h('summary', {}, 'Diálogos'),
+          [...mapaDialogos.values()].map((d) => h('button', {
+            type: 'button', class: 'capas-obj', 'data-dlg': d.id, 'data-busca': plano(`${d.id} ${d.nombre}`),
+            onclick: () => { if (pantallaActiva !== d.pantallaId) irPantalla(d.pantallaId); abrirDialogo(String(d.id)); }
+          }, h('b', {}, d.id), h('span', {}, d.nombre), h('span', { class: 'cuenta', 'data-cuenta': `dlg:${d.id}` })))));
+      }
+      $('capas').replaceChildren(...bloques);
+    } else {
+      $('capas').replaceChildren(...modulos.map((m) => h('details', { open: true }, h('summary', {}, `${m.id} · ${m.nombre}`),
+        (m.objetos || []).map((o) => h('button', {
+          type: 'button', class: 'capas-obj', 'data-obj': o.id, 'data-busca': plano(`${o.id} ${o.nombre}`),
+          onclick: () => { seleccionar({ obj: String(o.id) }); centrar(String(o.id)); }
+        }, h('b', {}, o.id), h('span', {}, o.nombre), h('span', { class: 'cuenta', 'data-cuenta': o.id }))))));
+    }
+    filtrarCapas($('buscar').value);
+    contar();
+    marcar();
+  }
+
+  function filtrarCapas(valor) {
+    const q = plano((valor || '').trim());
+    $('capas').querySelectorAll('details').forEach((d) => {
+      const botones = [...d.querySelectorAll('.capas-obj')];
+      botones.forEach((b) => { b.hidden = !b.dataset.busca.includes(q); });
+      d.hidden = botones.every((b) => b.hidden);
+      if (q) d.open = true;
+    });
+  }
+  $('buscar').addEventListener('input', (e) => filtrarCapas(e.target.value));
+
+  function contar() {
+    document.querySelectorAll('[data-cuenta]').forEach((n) => {
+      const clave = n.dataset.cuenta;
+      let c = 0;
+      if (clave.startsWith('pan:')) {
+        const pid = clave.slice(4);
+        c = datos.comentarios.filter((x) => esPantalla(x) && x.pantalla === pid && !x.dialogo).length;
+      } else if (clave.startsWith('dlg:')) {
+        const did = clave.slice(4);
+        c = datos.comentarios.filter((x) => esPantalla(x) && x.dialogo === did).length;
+      } else {
+        c = datos.comentarios.filter((x) => !esPantalla(x) && x.obj === clave).length;
+      }
+      n.textContent = c || '';
+      n.hidden = !c;
+      n.title = `${c} comentario(s)`;
+    });
+  }
+
+  /* ---------- copiar cambios ---------- */
+  function informe() {
+    const linea = (x) => {
+      if (esPantalla(x)) {
+        const p = mapaPantallas.get(x.pantalla);
+        const d = x.dialogo && mapaDialogos.get(x.dialogo);
+        const titulo = d ? `Diálogo ${x.dialogo} (${d.nombre}) en ${x.pantalla}` : `Pantalla ${x.pantalla} ${p?.nombre || ''}`;
+        return `- ${titulo} | estilo: ${nombreContexto(x)}${x.firma ? ` | elemento: ${x.firma} [${x.ruta}]` : ''}`
+          + (p?.origen ? ` | origen: ${p.origen}` : '');
+      }
+      const orig = objetos.get(x.obj)?.origen;
+      return `- ${x.obj} ${objetos.get(x.obj)?.nombre || '(objeto no cargado)'} | variante: ${x.vi === undefined ? '(objeto)' : nombreVariante(x.obj, x.vi)}`
+        + ` | estilo: ${nombreContexto(x)}${x.firma ? ` | elemento: ${x.firma} [${x.ruta}]` : ''}`
+        + (orig ? ` | origen: ${orig}` : '');
+    };
+    const claveOrden = (x) => esPantalla(x) ? `1:${x.pantalla}:${x.dialogo || ''}` : `0:${x.obj}`;
+    const orden = (a, b) => claveOrden(a).localeCompare(claveOrden(b));
+    const ed = [...datos.ediciones].sort(orden).map((e) => `${linea(e)}\n  ${e.prop}: antes "${e.antes}" -> después "${e.despues}"`);
+    const co = [...datos.comentarios].sort(orden).map((c) => `${linea(c)}\n  ${c.texto.replace(/\n/g, '\n  ')}`);
+    return `CAMBIOS MAPA ${raiz.dataset.proyecto}\n\nEDICIONES (${ed.length})\n${ed.join('\n') || '(ninguna)'}\n\nCOMENTARIOS (${co.length})\n${co.join('\n') || '(ninguno)'}\n`;
+  }
+  async function copiar() {
+    const caja = $('txtCambios');
+    let ok = true;
+    try { await navigator.clipboard.writeText(caja.value); }
+    catch { caja.select(); ok = document.execCommand('copy'); }
+    avisar(ok ? 'Cambios copiados.' : 'Copie el texto manualmente (Ctrl+C).');
+  }
+  $('btnCopiar').addEventListener('click', () => {
+    $('txtCambios').value = informe();
+    $('dlgCambios').showModal();
+    copiar();
+  });
+  $('btnCopiarTexto').addEventListener('click', copiar);
+
+  /* ---------- vista, modo, estilo y tema ---------- */
+  function cambiarVista(v) {
+    vistaActual = v === 'app' ? 'app' : 'catalogo';
+    datos.vista = vistaActual;
+    const enApp = vistaActual === 'app';
+    lienzo.hidden = enApp;
+    vistaApp.hidden = !enApp;
+    $('ctrlCatalogo').hidden = enApp;
+    $('ctrlApp').hidden = !enApp;
+    $('btnVistaApp').classList.toggle('principal', enApp);
+    $('btnVistaCatalogo').classList.toggle('principal', !enApp);
+    guardar();
+    construirCapas();
+    if (enApp) {
+      pintarApp();
+      seleccionar(pantallaActiva ? { tipo: 'pantalla', pantalla: pantallaActiva } : null);
+    } else {
+      seleccionar(null);
+      ajustar();
+    }
+  }
+
+  function cambiarModoApp(m) {
+    modoApp = m === 'inspeccionar' ? 'inspeccionar' : 'navegar';
+    const insp = modoApp === 'inspeccionar';
+    vistaApp.classList.toggle('inspeccionando', insp);
+    $('btnModoNavegar').classList.toggle('principal', !insp);
+    $('btnModoInspeccionar').classList.toggle('principal', insp);
+  }
+
+  function cambiarDispositivo(ancho) {
+    appContenedor.style.setProperty('--me-app-ancho', ancho || '100%');
+    datos.dispositivo = ancho;
+    guardar();
+  }
+
+  function apariencia(e, t) {
+    const estilos = [...$('selEstilo').options].map((o) => o.value); // los define index.html
+    raiz.dataset.estilo = datos.estilo = estilos.includes(e) ? e : estilos[0];
+    raiz.dataset.theme = datos.tema = t === 'dark' ? 'dark' : 'light';
+    raiz.classList.toggle('dark', t === 'dark');
+    $('selEstilo').value = estilo();
+    $('btnTema').textContent = tema() === 'dark' ? 'Modo claro' : 'Modo oscuro';
+  }
+  function cambiarApariencia(e, t) {
+    apariencia(e, t);
+    guardar();
+    mundo.querySelectorAll('.vcuerpo').forEach(pintarVariante);
+    if (vistaActual === 'app') pintarApp();
+    seleccionar(sel);
+  }
+
+  $('btnVistaApp').addEventListener('click', () => cambiarVista('app'));
+  $('btnVistaCatalogo').addEventListener('click', () => cambiarVista('catalogo'));
+  $('btnModoNavegar').addEventListener('click', () => cambiarModoApp('navegar'));
+  $('btnModoInspeccionar').addEventListener('click', () => cambiarModoApp('inspeccionar'));
+  $('selDispositivo').addEventListener('change', (e) => cambiarDispositivo(e.target.value));
+  $('selEstilo').addEventListener('change', (e) => cambiarApariencia(e.target.value, tema()));
+  $('btnTema').addEventListener('click', () => cambiarApariencia(estilo(), tema() === 'dark' ? 'light' : 'dark'));
+  $('btnAjustar').addEventListener('click', ajustar);
+  $('btnMas').addEventListener('click', () => zoomEn(1.25));
+  $('btnMenos').addEventListener('click', () => zoomEn(0.8));
+
+  apariencia(datos.estilo, datos.tema || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+  if (datos.dispositivo) {
+    $('selDispositivo').value = datos.dispositivo;
+    appContenedor.style.setProperty('--me-app-ancho', datos.dispositivo);
+  }
+  construir();
+  cambiarModoApp('navegar');
+  cambiarVista(vistaActual);
+})();

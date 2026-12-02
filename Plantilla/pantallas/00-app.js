@@ -1,0 +1,6 @@
+/* Marco principal de la aplicación interactiva de ejemplo. */
+MAPA.app({
+  "nombre": "Huerto Casero",
+  "inicio": "plantas",
+  "marco": "<div class=\"ej-app\"><aside class=\"ej-sidebar\"><div class=\"ej-marca\"><span class=\"ej-logo\">H</span><span>Huerto Casero</span></div><nav class=\"ej-nav\" aria-label=\"Módulos principales\"><button type=\"button\" class=\"ej-nav-btn\" data-ir=\"plantas\"><span>Mis plantas</span><span class=\"ej-nav-badge\">6</span></button><button type=\"button\" class=\"ej-nav-btn\" data-ir=\"riego\"><span>Calendario riego</span><span class=\"ej-nav-badge\">3 hoy</span></button><button type=\"button\" class=\"ej-nav-btn\" data-ir=\"ajustes\"><span>Ajustes</span></button></nav><div class=\"ej-sidebar-pie\"><button type=\"button\" class=\"ej-boton\" data-dialogo=\"nueva-planta\">+ Nueva planta</button><small style=\"color:var(--text-secondary)\">Prototipo visual interactivo · sin lógica de servidor</small></div></aside><div class=\"ej-main\"><header class=\"ej-topbar\"><span class=\"ej-chip\">Temporada: Primavera</span><div class=\"ej-fila\"><button type=\"button\" class=\"ej-boton secundario\" data-ir=\"riego\">Ver pendientes de hoy</button><button type=\"button\" class=\"ej-boton\" data-dialogo=\"nueva-planta\">Registrar</button></div></header><div class=\"ej-contenido\" data-slot=\"pantalla\"></div></div></div>"
+});

@@ -16,6 +16,10 @@
 <body>
 <header class="barra">
   <strong>Mapa visual</strong>
+  <div class="me-grupo" role="group" aria-label="Vista">
+    <button type="button" id="btnVistaApp">App</button>
+    <button type="button" id="btnVistaCatalogo" class="principal">Catálogo</button>
+  </div>
   <label>Estilo
     <select id="selEstilo">
       <option value="actual">Actual</option>
@@ -26,27 +30,50 @@
   <button type="button" id="btnTema"></button>
   <span class="hueco"></span>
   <span id="aviso" role="status"></span>
-  <button type="button" id="btnMenos" aria-label="Alejar">−</button>
-  <output id="zoom"></output>
-  <button type="button" id="btnMas" aria-label="Acercar">+</button>
-  <button type="button" id="btnAjustar">Ajustar</button>
+  <div id="ctrlCatalogo" class="me-ctrl">
+    <button type="button" id="btnMenos" aria-label="Alejar">−</button>
+    <output id="zoom"></output>
+    <button type="button" id="btnMas" aria-label="Acercar">+</button>
+    <button type="button" id="btnAjustar">Ajustar</button>
+  </div>
+  <div id="ctrlApp" class="me-ctrl" hidden>
+    <div class="me-grupo" role="group" aria-label="Modo de interacción">
+      <button type="button" id="btnModoNavegar" class="principal">Navegar</button>
+      <button type="button" id="btnModoInspeccionar">Inspeccionar</button>
+    </div>
+    <label>Pantalla
+      <select id="selDispositivo" aria-label="Tamaño de pantalla">
+        <option value="100%">Escritorio</option>
+        <option value="900px">Tablet</option>
+        <option value="390px">Móvil</option>
+      </select>
+    </label>
+  </div>
   <button type="button" id="btnCopiar" class="principal">Copiar cambios</button>
 </header>
 <nav class="panel capas" aria-label="Capas">
-  <input type="search" id="buscar" placeholder="Buscar por ID o nombre" aria-label="Buscar objeto">
+  <input type="search" id="buscar" placeholder="Buscar por ID o nombre" aria-label="Buscar objeto o pantalla">
   <div id="capas"></div>
 </nav>
 <main id="lienzo"><div id="mundo"></div></main>
+<section id="vistaApp" hidden aria-label="Aplicación interactiva">
+  <div id="appContenedor">
+    <div id="appMarco" class="marco"></div>
+    <div id="appDialogo" hidden></div>
+  </div>
+</section>
 <aside class="panel inspector" id="inspector" aria-label="Inspector"></aside>
 <dialog id="dlgCambios">
   <h2>Cambios</h2>
   <textarea id="txtCambios" readonly rows="18" aria-label="Texto de cambios"></textarea>
   <form method="dialog"><button type="button" id="btnCopiarTexto" class="principal">Copiar</button> <button>Cerrar</button></form>
 </dialog>
-<script>window.MAPA={modulos:[],modulo(m){this.modulos.push(m)}}</script>
+<script>window.MAPA={modulos:[],pantallas:[],appConfig:null,modulo(m){this.modulos.push(m)},pantalla(p){this.pantallas.push(p)},app(a){this.appConfig=a}}</script>
 <!-- MAPA:OBJETOS -->
 <script src="objetos/01-ejemplo.js"></script>
 <!-- /MAPA:OBJETOS -->
+<!-- MAPA:PANTALLAS -->
+<!-- /MAPA:PANTALLAS -->
 <script src="lienzo.js"></script>
 </body>
 </html>

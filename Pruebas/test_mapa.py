@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-PLANTILLA, EJEMPLO = REPO / "plantilla", REPO / "ejemplo"
+PLANTILLA, EJEMPLO = REPO / "Plantilla", REPO / "Ejemplo"
 NODE = shutil.which("node")
 
 
@@ -43,12 +43,18 @@ class PruebaMapa(unittest.TestCase):
         datos = {"id": "m-" + ident, "nombre": "M", "objetos": [objeto]}
         self.poner(self.mapa / "objetos" / nombre, "// mío\nMAPA.modulo(%s);\n" % json.dumps(datos))
 
+    def pantalla(self, nombre, ident, html="<p>hola</p>", **extra):
+        datos = dict(id=ident, nombre="Pantalla " + ident, html=html, **extra)
+        self.poner(self.mapa / "pantallas" / nombre, "// mía\nMAPA.pantalla(%s);\n" % json.dumps(datos))
+
     def test_instalacion(self):
         self.instalar()
         for rel in ("index.html", "lienzo.js", "lienzo.css", "tokens.css", "estilos.css", "mapa.py",
                     "AGENTES.md", "Abrir mapa.bat", "mapa.json", "estado.json", "objetos/objetos.css",
-                    "objetos/01-ejemplo.js", "objetos/auto-00-tokens.js", "objetos/auto-90-componentes.js"):
+                    "objetos/01-ejemplo.js", "objetos/auto-00-tokens.js", "objetos/auto-90-componentes.js",
+                    "pantallas/00-app.js", "pantallas/01-plantas.js", "pantallas/02-riego.js", "pantallas/03-ajustes.js"):
             self.assertTrue((self.mapa / rel).is_file(), rel)
+        self.assertFalse((self.mapa / "pantallas" / "auto-00-app.js").exists())
         config = json.loads((self.mapa / "mapa.json").read_text(encoding="utf-8"))
         self.assertEqual((config["raiz"], config["proyecto"]), ("..", self.app.name))
         index = (self.mapa / "index.html").read_text(encoding="utf-8")
@@ -56,6 +62,8 @@ class PruebaMapa(unittest.TestCase):
         self.assertRegex(index, r'(?s)<!-- MAPA:CSS -->.*href="\.\./src/tokens\.css".*<!-- /MAPA:CSS -->')
         scripts = re.findall(r'<script src="objetos/([^"]+)">', index)
         self.assertEqual(scripts, sorted(p.name for p in (self.mapa / "objetos").glob("*.js")))
+        scripts_pan = re.findall(r'<script src="pantallas/([^"]+)">', index)
+        self.assertEqual(scripts_pan, sorted(p.name for p in (self.mapa / "pantallas").glob("*.js")))
         self.correr("validar")
         self.correr("cambios")
         self.correr()  # sin argumentos
@@ -98,6 +106,36 @@ class PruebaMapa(unittest.TestCase):
         self.modulo("11-repetido.js", "perdido", origen="src/no-existe.jsx")
         self.assertIn("aviso", self.correr("validar"))
 
+    def test_pantallas_auto_y_validacion(self):
+        self.instalar()
+        for f in (self.mapa / "pantallas").glob("*.js"):
+            f.unlink()
+        self.correr("actualizar")
+        auto_pan = self.mapa / "pantallas" / "auto-00-app.js"
+        self.assertTrue(auto_pan.is_file())
+        self.correr("validar")
+
+        # Al agregar una pantalla propia, desaparece auto-00-app.js
+        self.pantalla("10-propia.js", "ventas", "<button data-ir='ventas'>Ventas</button>",
+                      origen="src/components/Boton.jsx",
+                      dialogos=[{"id": "d1", "nombre": "Detalle", "html": "<p>ok</p>"}])
+        self.correr("actualizar")
+        self.assertFalse(auto_pan.exists())
+        self.correr("validar")
+
+        # Errores en pantalla, diálogo, marco de app e IDs repetidos
+        self.pantalla("11-mala.js", "ventas", "<script>x()</script>")
+        salida = self.correr("validar", codigo=1)
+        self.assertIn("repetido", salida)
+        self.assertIn("etiqueta <script> prohibida", salida)
+        self.pantalla("11-mala.js", "otra", "<p>ok</p>",
+                      dialogos=[{"id": "d1", "nombre": "Dup", "html": '<img src="https://x.invalid/a.png">'}])
+        salida = self.correr("validar", codigo=1)
+        self.assertIn("diálogo 'd1' repetido", salida)
+        self.assertIn("recurso remoto", salida)
+        self.poner(self.mapa / "pantallas" / "11-mala.js", 'MAPA.app({"marco": "<iframe/>"});\n')
+        self.assertIn("marco:", self.correr("validar", codigo=1))
+
     def test_cambios_y_revisado(self):
         componente = self.app / "src" / "Prueba.jsx"
         self.poner(componente, "export default 1\n")
@@ -108,6 +146,7 @@ class PruebaMapa(unittest.TestCase):
         self.assertIn("src/Prueba.jsx", auto.read_text(encoding="utf-8"))
         self.assertNotIn("Ajeno", auto.read_text(encoding="utf-8"))
         self.modulo("10-mio.js", "mi-boton", origen="src/Prueba.jsx")
+        self.pantalla("10-vista.js", "vista-prueba", origen="src/Prueba.jsx")
         self.correr("actualizar")
         self.assertNotIn("src/Prueba.jsx", auto.read_text(encoding="utf-8") if auto.exists() else "")
         self.poner(componente, "export default 1\r\n")  # solo cambia el fin de línea
@@ -116,7 +155,7 @@ class PruebaMapa(unittest.TestCase):
         self.poner(self.app / "src" / "Otro.vue", "<template/>")
         self.correr("actualizar")  # no toca la foto
         salida = self.correr("cambios", codigo=1)
-        self.assertIn("modificado: src/Prueba.jsx -> mi-boton", salida)
+        self.assertIn("modificado: src/Prueba.jsx -> mi-boton, vista-prueba", salida)
         self.assertIn("nuevo: src/Otro.vue", salida)
         self.correr("revisado")
         self.correr("cambios")
@@ -126,19 +165,23 @@ class PruebaMapa(unittest.TestCase):
     def test_reinstalar_no_pisa(self):
         self.instalar()
         self.modulo("10-mio.js", "mio")
-        propios = ["objetos/10-mio.js", "estilos.css", "tokens.css", "objetos/objetos.css", "mapa.json"]
-        for rel in propios[1:4]:
+        self.pantalla("10-mia.js", "mia")
+        propios = ["objetos/10-mio.js", "pantallas/10-mia.js", "estilos.css", "tokens.css", "objetos/objetos.css", "mapa.json"]
+        for rel in propios[2:5]:
             self.poner(self.mapa / rel, "/* mío */\n")
         index = self.mapa / "index.html"
         self.poner(index, index.read_text(encoding="utf-8").replace("</body>", "<!-- nota mía --></body>"))
         antes = {rel: (self.mapa / rel).read_bytes() for rel in propios}
         (self.mapa / "objetos" / "01-ejemplo.js").unlink()
+        (self.mapa / "pantallas" / "01-plantas.js").unlink()
         self.poner(self.mapa / "lienzo.js", "roto")
         self.instalar()
         self.assertEqual({rel: (self.mapa / rel).read_bytes() for rel in propios}, antes)
         self.assertIn("nota mía", index.read_text(encoding="utf-8"))
         self.assertIn("objetos/10-mio.js", index.read_text(encoding="utf-8"))
+        self.assertIn("pantallas/10-mia.js", index.read_text(encoding="utf-8"))
         self.assertFalse((self.mapa / "objetos" / "01-ejemplo.js").exists())
+        self.assertFalse((self.mapa / "pantallas" / "01-plantas.js").exists())
         self.assertEqual((self.mapa / "lienzo.js").read_bytes(), (PLANTILLA / "lienzo.js").read_bytes())
         # index.html sin marcadores o no UTF-8: se informa y no se reescribe
         for contenido in (b"<html></html>", b"<html>\xf1</html>"):
@@ -158,7 +201,7 @@ class PruebaMapa(unittest.TestCase):
     def test_raiz_absoluta_y_csp(self):
         self.instalar()
         self.assertIn("script-src-attr 'none'", (self.mapa / "index.html").read_text(encoding="utf-8"))
-        for raiz in ("/fuera", "C:fuera", "\fuera"):
+        for raiz in ("/fuera", "C:fuera", "\\fuera"):
             self.poner(self.mapa / "mapa.json", json.dumps({"proyecto": "x", "raiz": raiz}))
             self.correr("actualizar", codigo=2)
 
@@ -166,11 +209,13 @@ class PruebaMapa(unittest.TestCase):
     def test_javascript(self):
         self.instalar()
         subprocess.run([NODE, "--check", str(self.mapa / "lienzo.js")], check=True)
-        carga = ("const fs=require('fs'),d=process.argv[1];let n=0;"
+        carga = ("const fs=require('fs'),do_=process.argv[1],dp=process.argv[2];let n=0;"
+                 "const m={modulo(){n++},pantalla(){n++},app(){n++}};"
+                 "for(const d of [do_,dp])"
                  "for(const f of fs.readdirSync(d).filter(f=>f.endsWith('.js')))"
-                 "new Function('MAPA',fs.readFileSync(d+'/'+f,'utf8'))({modulo(){n++}});"
+                 "new Function('MAPA',fs.readFileSync(d+'/'+f,'utf8'))(m);"
                  "if(!n)process.exit(1)")
-        subprocess.run([NODE, "-e", carga, str(self.mapa / "objetos")], check=True)
+        subprocess.run([NODE, "-e", carga, str(self.mapa / "objetos"), str(self.mapa / "pantallas")], check=True)
 
 
 if __name__ == "__main__":
