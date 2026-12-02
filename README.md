@@ -63,6 +63,24 @@ Si un comando no puede ejecutarse (por ejemplo, falta un marcador en `motor/inde
 
 Las ediciones y comentarios se guardan en el `localStorage` del navegador, con la clave `map-editor-v1:<proyecto>`. No viajan a otros equipos, y borrar los datos del navegador los elimina: copia lo que quieras conservar.
 
+### Inspección, accesibilidad, comentarios y atajos
+
+Al seleccionar un elemento, el inspector muestra su relleno, margen y separación, qué variables CSS coinciden con su color, fondo y borde, y un botón **Copiar CSS**. También calcula el contraste WCAG AA del texto (no es posible sobre imágenes o degradados) y avisa si un control no tiene nombre accesible. Cada elemento comentado lleva un marcador numerado (solo los del estilo y tema activos); la lista **Comentarios** de la izquierda los muestra todos y, al pulsar uno, cambia a su estilo y tema y navega hasta él. Atajos: `V` Usar, `S` Seleccionar, `C` comentar, `M` selección múltiple, `?` ayuda; no actúan mientras escribe en un campo.
+
+### App apagada: copia oculta con datos de prueba
+
+Si `url_app` no responde, `Abrir mapa.exe` puede encender la app sin ventana, con una carpeta de datos aparte (`%LocalAppData%\Map_editor\<proyecto>\demo`). Se configura en `motor/mapa.json`:
+
+```
+"demo": {
+  "url": "http://127.0.0.1:47816",
+  "env": { "MIS_DATOS": "{datos}" },
+  "procesos": [["bin/miapp.exe", "-addr", "127.0.0.1:47816"]]
+}
+```
+
+El ejecutable debe estar dentro del proyecto; `{datos}` es la carpeta de prueba y `{llave}` un secreto propio de ella.
+
 ## La simbiosis
 
 ### Lo que tu app hace por el mapa

@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -23,9 +24,11 @@ import (
 const direccion = "127.0.0.1:47815"
 
 type configMapa struct {
-	Proyecto string `json:"proyecto"`
-	Raiz     string `json:"raiz"`
-	UrlApp   string `json:"url_app"`
+	Proyecto string      `json:"proyecto"`
+	Raiz     string      `json:"raiz"`
+	UrlApp   string      `json:"url_app"`
+	Demo     *configDemo `json:"demo"`
+	datos    string      // "prueba" cuando se encendió la app de demostración
 }
 
 func main() {
@@ -75,6 +78,18 @@ func abrir() error {
 			return err
 		}
 	}
+	sig := make(chan os.Signal, 1)                    // antes de la demo: cerrar durante su arranque también debe apagarla
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM) // SIGTERM: cerrar la ventana de la consola
+	if cfg.Demo != nil && !appEncendida(target) {
+		fmt.Println("La aplicación está apagada: encendiendo una copia oculta con datos de prueba...")
+		demo, apagar, err := encenderDemo(raizProyecto, cfg.Proyecto, cfg.Demo)
+		if err != nil {
+			fmt.Println("No se pudo:", err)
+		} else {
+			defer apagar()
+			target, cfg.datos = demo, "prueba"
+		}
+	}
 	srv := &http.Server{Handler: nuevoHandler(mapaDir, raizProyecto, cfg, target)}
 	urlInicio := "http://" + ln.Addr().String() + rutaMapa
 
@@ -89,8 +104,6 @@ func abrir() error {
 	go func() { _ = srv.Serve(ln) }()
 	_ = abrirNavegador(urlInicio)
 
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt)
 	<-sig
 	return srv.Close()
 }
@@ -230,6 +243,7 @@ code{background:#eef0f4;padding:2px 6px;border-radius:4px}button{padding:8px 14p
 			"modo":     modo,
 			"proyecto": cfg.Proyecto,
 			"url_app":  baseTarget,
+			"datos":    cfg.datos,
 			"mapa":     filepath.Base(mapaDir),
 		})
 	})

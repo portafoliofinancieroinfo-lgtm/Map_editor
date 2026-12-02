@@ -448,6 +448,7 @@
     d.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') seleccionar({ tipo: 'vivo', rutaApp: rutaActualVivo() });
     });
+    d.addEventListener('keydown', atajo);
 
     const w = appFrame.contentWindow;
     if (w) {
@@ -715,7 +716,7 @@
     }, true);
   }
   document.addEventListener('keydown', (e) => {
-    if ($('dlgCambios').open) return;
+    if (document.querySelector('dialog[open]')) return;
     if (e.key === 'Escape') {
       if (vistaActual === 'app' && appEnVivo) { seleccionar({ tipo: 'vivo', rutaApp: rutaActualVivo() }); return; }
       if (vistaActual === 'app' && dialogoActivo) { cerrarDialogo(); return; }
@@ -738,7 +739,7 @@
     const d = docVivo();
     if (d) d.querySelectorAll('.me-sel').forEach((n) => n.classList.remove('me-sel'));
     elementoSel()?.classList.add('me-sel');
-    document.querySelectorAll('.tarjeta, .capas-obj').forEach((n) => {
+    document.querySelectorAll('.tarjeta, .capas-obj:not(.me-com)').forEach((n) => {
       const activo = esGrupo(sel)
         ? n.dataset.grupo === sel.grupoId
         : esVivo(sel)
@@ -758,17 +759,160 @@
   }
 
   const pincel = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
-  function aHex(valor) {
-    pincel.clearRect(0, 0, 1, 1);
+  /* [r, g, b, alfa 0..1] de cualquier color CSS (incluye oklch/color()); null si el canvas no lo entiende. */
+  function aRgba(valor) {
     pincel.fillStyle = '#000';
     pincel.fillStyle = valor;
+    const previo = pincel.fillStyle;
+    pincel.fillStyle = '#fff';
+    pincel.fillStyle = valor;
+    if (pincel.fillStyle !== previo) return null;
+    pincel.clearRect(0, 0, 1, 1);
     pincel.fillRect(0, 0, 1, 1);
-    return '#' + [...pincel.getImageData(0, 0, 1, 1).data].slice(0, 3).map((n) => n.toString(16).padStart(2, '0')).join('');
+    const [r, g, b, a] = pincel.getImageData(0, 0, 1, 1).data;
+    return [r, g, b, a / 255];
+  }
+  function aHex(valor) {
+    return '#' + (aRgba(valor) || [0, 0, 0]).slice(0, 3).map((n) => n.toString(16).padStart(2, '0')).join('');
   }
   function calculado(el, prop) {
     const v = el.ownerDocument.defaultView || window;
     const cs = v.getComputedStyle(el);
     return cs.getPropertyValue(prop) || (prop === 'border' ? cs.getPropertyValue('border-top') : '');
+  }
+
+  /* ---------- contraste WCAG (funciones puras; Pruebas/test_contraste.py las extrae) ---------- */
+  const mezclar = (a, b) => {
+    const alfa = a[3] + b[3] * (1 - a[3]);
+    return alfa ? [...[0, 1, 2].map((i) => (a[i] * a[3] + b[i] * b[3] * (1 - a[3])) / alfa), alfa] : [0, 0, 0, 0];
+  };
+  /* capas de fondo desde el elemento hacia arriba; debajo de todo, blanco */
+  const fondoCompuesto = (capas) => capas.reduceRight((debajo, c) => mezclar(c, debajo), [255, 255, 255, 1]);
+  const luminancia = (c) => [0.2126, 0.7152, 0.0722].reduce((suma, peso, i) => {
+    const v = c[i] / 255;
+    return suma + peso * (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  }, 0);
+  const contraste = (texto, fondo) => {
+    const [claro, oscuro] = [luminancia(mezclar(texto, fondo)), luminancia(fondo)].sort((a, b) => b - a);
+    return (claro + 0.05) / (oscuro + 0.05);
+  };
+  const minimoAA = (px, peso) => (px >= 24 || (px >= 18.66 && peso >= 700) ? 3 : 4.5);
+  /* ---------- fin contraste ---------- */
+
+  /* ---------- inspección y accesibilidad del elemento ---------- */
+  const estiloDe = (el) => el.ownerDocument.defaultView.getComputedStyle(el);
+
+  /* shortcut: solo mira ancestros; un fondo puesto por un hermano superpuesto no se detecta. */
+  function fondoDe(el) {
+    const capas = [];
+    for (let n = el; n; n = n.parentElement) {
+      const cs = estiloDe(n);
+      if (cs.backgroundImage !== 'none') return null;
+      const c = aRgba(cs.backgroundColor);
+      if (!c) return null;
+      capas.push(c);
+      if (c[3] === 1) break;
+    }
+    return fondoCompuesto(capas);
+  }
+
+  function textoNombre(n) {
+    if (n.nodeType === 3) return n.data;
+    if (n.nodeType !== 1 || n.hidden || n.getAttribute('aria-hidden') === 'true' || n.matches('select, textarea')) return '';
+    return n.getAttribute('aria-label') || (n.matches('img') ? n.getAttribute('alt') || '' : [...n.childNodes].map(textoNombre).join(' '));
+  }
+  function sinNombre(el) {
+    if (!el.matches('button, a, input:not([type="hidden"]), select, textarea')) return false;
+    if (el.matches('input[type="submit"], input[type="reset"]')) return false; // el navegador les pone nombre
+    const ids = (el.getAttribute('aria-labelledby') || '').split(/\s+/);
+    return ![
+      el.getAttribute('aria-label'), el.getAttribute('title'), el.getAttribute('alt'),
+      ...ids.map((id) => id && el.ownerDocument.getElementById(id)?.textContent),
+      ...[...(el.labels || [])].map(textoNombre),
+      el.matches('button, a') && [...el.childNodes].map(textoNombre).join(''),
+      el.matches('input[type="button"]') && el.value
+    ].some((t) => t && t.trim());
+  }
+
+  /* variables CSS de color declaradas en reglas que alcanzan al elemento o a sus ancestros (:root, tema activo, .marco…) */
+  function tokensDe(el) {
+    const nombres = new Set();
+    const anotar = (st) => { for (const p of st) if (p.startsWith('--') && !/^--(me|tw)-/.test(p)) nombres.add(p); };
+    const recorrer = (reglas) => {
+      for (const r of reglas) {
+        try {
+          if (r.styleSheet) recorrer(r.styleSheet.cssRules);
+          if (r.cssRules) recorrer(r.cssRules);
+          if (r.selectorText && el.closest(r.selectorText)) anotar(r.style);
+        } catch { /* selector u hoja que no se puede leer */ }
+      }
+    };
+    for (const hoja of el.ownerDocument.styleSheets) {
+      try { recorrer(hoja.cssRules); } catch { /* hoja de otro origen */ }
+    }
+    for (let n = el; n; n = n.parentElement) if (n.style) anotar(n.style);
+    const cs = estiloDe(el);
+    return [...nombres].map((nombre) => {
+      const v = cs.getPropertyValue(nombre).trim();
+      return [nombre, CSS.supports('color', v) ? aRgba(v) : null];
+    }).filter(([, c]) => c);
+  }
+  const mismoColor = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= (i < 3 ? 1 : 0.01));
+
+  function bloqueInspeccion(el) {
+    const cs = estiloDe(el);
+    const tokens = tokensDe(el);
+    const conBorde = parseFloat(cs.borderTopWidth) > 0 && cs.borderTopStyle !== 'none';
+    const variables = {};
+    [['color', 'color'], ['background-color', 'fondo'], conBorde && ['border-top-color', 'borde']].filter(Boolean).forEach(([prop, etiqueta]) => {
+      const c = aRgba(cs.getPropertyValue(prop));
+      if (!c || !c[3]) return;
+      variables[prop === 'border-top-color' ? 'border-top' : prop] = { etiqueta, texto: tokens.filter(([, t]) => mismoColor(c, t)).map(([n]) => `var(${n})`).join(', ') };
+    });
+    const flexible = /flex|grid/.test(cs.display) && cs.gap !== 'normal';
+    // shortcut: "border" se toma del lado superior; separar por lados si hace falta
+    const css = ['display', 'width', 'height', 'padding', 'margin', flexible && 'gap', 'color', 'background-color',
+      conBorde && 'border-top', 'border-radius', 'font-family', 'font-size', 'font-weight', 'line-height', 'box-shadow']
+      .filter(Boolean)
+      .map((p) => [p, cs.getPropertyValue(p)])
+      .filter(([p, v]) => v && v !== 'auto' && !(p === 'box-shadow' && v === 'none'))
+      .map(([p, v]) => `${p === 'border-top' ? 'border' : p}: ${v};${variables[p]?.texto ? ` /* ${variables[p].texto} */` : ''}`)
+      .join('\n');
+
+    const partes = [
+      h('h3', {}, 'Inspección'),
+      lista([
+        ['Relleno (padding)', cs.padding], ['Margen (margin)', cs.margin], ['Espacio (gap)', flexible ? cs.gap : '—'],
+        ...Object.values(variables).map((v) => [`Variable de ${v.etiqueta}`, v.texto || 'ninguna coincide'])
+      ]),
+      h('button', { type: 'button', onclick: () => copiarCss(css) }, 'Copiar CSS'),
+      h('h3', {}, 'Accesibilidad')
+    ];
+    if (el.matches('input, select, textarea') || el.textContent.trim()) {
+      const fondo = fondoDe(el), texto = aRgba(cs.color);
+      if (!fondo || !texto) partes.push(h('p', {}, 'Contraste: no se puede calcular (hay una imagen o un degradado de fondo, o un color no reconocido).'));
+      else {
+        const valor = contraste(texto, fondo), minimo = minimoAA(parseFloat(cs.fontSize), +cs.fontWeight);
+        let translucido = false;
+        for (let n = el; n; n = n.parentElement) if (+estiloDe(n).opacity < 1) translucido = true;
+        partes.push(h('p', { class: valor < minimo && 'me-falla' },
+          `Contraste ${(Math.floor(valor * 100) / 100).toFixed(2)}:1 · ${valor >= minimo ? 'Aprobado' : 'No aprobado'} AA (mínimo ${minimo}:1)`,
+          translucido && ' · aproximado: no cuenta la opacidad'));
+      }
+    } else partes.push(h('p', {}, 'Contraste: el elemento no tiene texto.'));
+    if (sinNombre(el)) partes.push(h('p', { class: 'me-falla' }, 'Aviso: este control no tiene nombre accesible (texto, aria-label, etiqueta, title o alt).'));
+    return partes;
+  }
+
+  async function copiarCss(css) {
+    try {
+      await navigator.clipboard.writeText(css);
+      avisar('CSS copiado.');
+    } catch {
+      $('txtCambios').value = css;
+      $('dlgCambios').showModal();
+      copiar();
+    }
   }
 
   function repintarPorItem(item) {
@@ -1007,7 +1151,8 @@
             type: 'button',
             onclick: () => { const g = crearGrupo(); asignarAGrupo(sel, g.id); seleccionar({ tipo: 'grupo', grupoId: g.id }); }
           }, '+ Nuevo grupo')),
-        h('h3', {}, 'Estilos calculados (vaciar un campo quita la edición)'), ...PROPS.map((prop) => campo(el, prop))
+        h('h3', {}, 'Estilos calculados (vaciar un campo quita la edición)'), ...PROPS.map((prop) => campo(el, prop)),
+        ...bloqueInspeccion(el)
       );
     } else if (esPantalla(sel) || esVivo(sel)) {
       partes.push(...pasos());
@@ -1038,6 +1183,162 @@
     inspector.replaceChildren(...partes);
   }
 
+  /* ---------- comentarios: lista y marcadores ---------- */
+  const destino = ({ texto, estilo, tema, ...s }) => s;
+  const claveComentario = (c) => JSON.stringify([c.estilo, c.tema, c.tipo, c.grupoId, c.obj, c.vi, c.pantalla, c.dialogo, c.rutaApp, c.ruta, c.firma]);
+  const capaMarcas = h('div', { class: 'me-marcas' }); // fuera de los cuerpos: no altera ruta()/porRuta()
+  document.body.append(capaMarcas);
+  let marcas = [];
+
+  /* La lista muestra todos; los marcadores, solo los del estilo y tema activos (como las ediciones). */
+  function pintarComentarios() {
+    const numeros = new Map(), enVista = new Map();
+    const filas = datos.comentarios.map((c) => {
+      const clave = claveComentario(c);
+      if (!numeros.has(clave)) numeros.set(clave, numeros.size + 1);
+      const n = numeros.get(clave);
+      const deEstaVista = vistaActual === 'catalogo' ? !esPantalla(c) && !esVivo(c) && !esGrupo(c) : appEnVivo ? esVivo(c) : esPantalla(c);
+      if (c.ruta !== undefined && deEstaVista && delContexto(c)) {
+        if (!enVista.has(clave)) enVista.set(clave, { n, item: destino(c), textos: [] });
+        enVista.get(clave).textos.push(c.texto);
+      }
+      const lugar = [!esVivo(c) && !esGrupo(c) && (c.obj || c.pantalla), donde(c)].filter(Boolean).join(' · ');
+      return h('button', {
+        type: 'button', class: 'capas-obj me-com', title: `${lugar}\n${c.texto}`, 'data-busca': plano(`${c.texto} ${lugar}`),
+        onclick: () => irAComentario(c)
+      }, h('b', {}, String(n)), h('span', {}, c.texto, h('small', {}, lugar)));
+    });
+    marcas = [...enVista.values()].map(({ n, item, textos }) => ({
+      item,
+      boton: h('button', {
+        type: 'button', class: 'me-marca', hidden: true, title: textos.join('\n'), 'aria-label': `Comentario ${n}: ${textos.join('. ')}`,
+        onclick: () => seleccionar({ ...item })
+      }, String(n))
+    }));
+    capaMarcas.replaceChildren(...marcas.map((m) => m.boton));
+    const seccion = $('me-comentarios');
+    if (seccion) {
+      seccion.replaceChildren(h('summary', {}, `Comentarios (${datos.comentarios.length})`), ...filas);
+      filtrarCapas($('buscar').value);
+    }
+  }
+
+  /* Esquina superior derecha de la parte visible del elemento, en coordenadas de la ventana; null si no se ve.
+     shortcut: no detecta que un modal de la app lo tape. */
+  function puntoVisible(el) {
+    const caja = el.getBoundingClientRect();
+    if ((!caja.width && !caja.height) || estiloDe(el).visibility === 'hidden') return null;
+    let { left: x0, top: y0, right: x1, bottom: y1 } = caja;
+    const recortar = (r) => { x0 = Math.max(x0, r.left); y0 = Math.max(y0, r.top); x1 = Math.min(x1, r.right); y1 = Math.min(y1, r.bottom); };
+    const doc = el.ownerDocument;
+    for (let p = el.parentElement; p && p !== doc.body && p !== doc.documentElement; p = p.parentElement) {
+      if (estiloDe(p).overflow !== 'visible') recortar(p.getBoundingClientRect());
+    }
+    if (doc !== document) {
+      recortar({ left: 0, top: 0, right: doc.documentElement.clientWidth, bottom: doc.documentElement.clientHeight });
+      const f = appFrame.getBoundingClientRect(), dx = f.left + appFrame.clientLeft, dy = f.top + appFrame.clientTop;
+      x0 += dx; x1 += dx; y0 += dy; y1 += dy;
+      recortar(vistaApp.getBoundingClientRect());
+    }
+    return x1 < x0 || y1 < y0 ? null : [x1, y0];
+  }
+  /* cada fotograma: sigue scroll, zoom y repintados sin tener que escuchar cada uno */
+  /* shortcut: relocaliza cada marcador en cada fotograma; con cientos de comentarios, cachear el elemento. */
+  function seguirMarcas() {
+    for (const { item, boton } of marcas) {
+      const tapado = esPantalla(item) && !item.dialogo && dialogoActivo;
+      const el = !tapado && resolverElemento(item);
+      const p = el && puntoVisible(el);
+      boton.hidden = !p;
+      if (p) boton.style.transform = `translate(${p[0] - 4}px, ${p[1] - 14}px)`;
+    }
+    requestAnimationFrame(seguirMarcas);
+  }
+
+  function irAComentario(c) {
+    if (c.estilo !== estilo() || c.tema !== tema()) cambiarApariencia(c.estilo, c.tema);
+    const s = destino(c);
+    if (esGrupo(c)) {
+      if (obtenerGrupo(c.grupoId)) seleccionar(s);
+      else avisar('El grupo de ese comentario ya no existe.');
+      return;
+    }
+    const vistaDestino = esVivo(c) || esPantalla(c) ? 'app' : 'catalogo';
+    if (vistaActual !== vistaDestino) cambiarVista(vistaDestino);
+    let aviso = '';
+    if (esVivo(c)) {
+      if (!appEnVivo) aviso = 'Ese comentario es de la app en vivo: enciéndala para ver el elemento.';
+      else if (rutaActualVivo() !== c.rutaApp) {
+        try { appFrame.contentWindow.location.href = c.rutaApp; } catch { appFrame.src = c.rutaApp; }
+      }
+    } else if (esPantalla(c)) {
+      if (appEnVivo) aviso = 'Ese comentario es de la pantalla recreada; con la app en vivo no se muestra.';
+      else {
+        if (pantallaActiva !== c.pantalla) irPantalla(c.pantalla);
+        if (c.dialogo) abrirDialogo(c.dialogo);
+        else cerrarDialogo();
+      }
+    }
+    seleccionar(s);
+    if (vistaDestino === 'catalogo') centrar(c.obj);
+    if (aviso) avisar(aviso);
+    else if (c.ruta !== undefined) mostrarElemento(s, 20);
+  }
+  /* la app en vivo puede tardar en pintar: reintenta unos 5 segundos */
+  function mostrarElemento(s, intentos) {
+    if (sel !== s) return;
+    const el = resolverElemento(s);
+    if (!el) {
+      if (intentos) setTimeout(() => mostrarElemento(s, intentos - 1), 250);
+      else avisar('No se encontró el elemento comentado (puede haber cambiado).');
+      return;
+    }
+    seleccionar(s);
+    if (!el.getClientRects().length) { avisar('El elemento está oculto (otra pestaña o estado).'); return; }
+    if (vistaActual === 'app') { el.scrollIntoView({ block: 'center', inline: 'nearest' }); return; }
+    const r = el.getBoundingClientRect(), l = lienzo.getBoundingClientRect();
+    if (r.left < l.left || r.top < l.top || r.right > l.right || r.bottom > l.bottom) {
+      vista.x += l.left + l.width / 2 - (r.left + r.width / 2);
+      vista.y += l.top + l.height / 2 - (r.top + r.height / 2);
+      aplicarVista();
+    }
+  }
+
+  /* ---------- atajos de teclado ---------- */
+  const ATAJOS = [
+    ['V', 'Usar la app (vista App)'], ['S', 'Seleccionar elementos (vista App)'], ['C', 'Comentar lo seleccionado'],
+    ['M', 'Activar o desactivar la selección múltiple'], ['?', 'Ver esta ayuda'], ['Esc', 'Quitar la selección o cerrar']
+  ];
+  const ayuda = h('dialog', { 'aria-label': 'Atajos de teclado' },
+    h('h2', {}, 'Atajos de teclado'),
+    h('ul', {}, ATAJOS.map(([tecla, que]) => h('li', {}, h('kbd', {}, tecla), ` ${que}`))),
+    h('p', {}, 'No actúan mientras escribe en un campo.'),
+    h('form', { method: 'dialog' }, h('button', {}, 'Cerrar')));
+  document.body.append(ayuda);
+  $('btnCopiar').before(h('button', { type: 'button', title: 'Atajos de teclado (tecla ?)', onclick: () => ayuda.showModal() }, 'Atajos (?)'));
+
+  const CAMPOS = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), '
+    + '[role="textbox"], [role="searchbox"], [role="combobox"], [role="listbox"], [role="menu"], [role="grid"], [role="spinbutton"]';
+  function atajo(e) {
+    if (e.defaultPrevented || e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]')) return;
+    const origen = e.composedPath()[0];
+    if (origen.isContentEditable || origen.closest?.(CAMPOS)) return;
+    if (origen.ownerDocument?.querySelector('dialog[open], [aria-modal="true"]')) return; // modal de la app
+    const tecla = e.key.toLowerCase();
+    if ((tecla === 'v' || tecla === 's') && vistaActual === 'app') cambiarModoApp(tecla === 's' ? 'inspeccionar' : 'navegar');
+    else if (tecla === 'm') {
+      alternarMulti();
+      avisar(multiActivo ? 'Selección múltiple activada.' : 'Selección múltiple desactivada.');
+    } else if (tecla === 'c') {
+      const caja = sel && inspector.querySelector('textarea');
+      if (caja) { window.focus(); caja.focus(); }
+      else avisar('Seleccione primero lo que quiere comentar.');
+    } else if (tecla === '?') { window.focus(); ayuda.showModal(); }
+    else return;
+    e.preventDefault();
+  }
+  document.addEventListener('keydown', atajo);
+
   /* ---------- capas ---------- */
   function seccionGrupos() {
     const inpNuevo = h('input', { type: 'text', placeholder: 'Nuevo grupo…', 'aria-label': 'Nombre del nuevo grupo' });
@@ -1060,7 +1361,7 @@
   }
 
   function construirCapas() {
-    const bloques = [seccionGrupos()];
+    const bloques = [seccionGrupos(), h('details', { id: 'me-comentarios', open: true })];
     if (vistaActual === 'app' && appEnVivo) {
       const rutas = [...rutasVisitadas].sort();
       bloques.push(h('details', { open: true }, h('summary', {}, 'Rutas en vivo'),
@@ -1161,6 +1462,7 @@
       n.hidden = !c;
       n.title = `${c} comentario(s)`;
     });
+    pintarComentarios();
   }
 
   /* ---------- copiar cambios ---------- */
@@ -1306,6 +1608,7 @@
   construir();
   cambiarModoApp('navegar');
   cambiarVista(vistaActual);
+  seguirMarcas();
 
   if (location.protocol.startsWith('http')) {
     fetch('/__mapa_meta__')
@@ -1314,7 +1617,7 @@
         if (meta?.modo === 'estatico') avisar(`App apagada: está viendo la recreación. Para verla en vivo, enciéndala en ${meta.url_app} y recargue (F5).`);
         if (!meta || meta.modo !== 'vivo') return;
         appEnVivo = true;
-        avisar(`Conectado a ${meta.url_app}`);
+        avisar(meta.datos === 'prueba' ? 'App real con datos de prueba (su información real no se toca).' : `Conectado a ${meta.url_app}`);
         cambiarVista(datos.vista === 'catalogo' ? 'catalogo' : 'app');
       })
       .catch(() => {});

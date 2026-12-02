@@ -157,6 +157,18 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 .me-fila-ctrl { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
 .me-fila-ctrl input, .me-fila-ctrl select { flex: 1; min-width: 0; }
 
+/* ---------- Inspección, comentarios y atajos ---------- */
+.inspector .me-falla { color: var(--me-error); background: var(--me-error-fondo); border-radius: 6px; padding: 6px 8px; }
+.panel .me-com b { max-width: none; }
+.me-com > span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.me-com small { display: block; color: var(--me-texto-2); }
+.me-marcas { position: fixed; inset: 0; pointer-events: none; z-index: 30; overflow: hidden; }
+.me-marca {
+  position: absolute; top: 0; left: 0; width: 18px; height: 18px; padding: 0; border-radius: 50%; pointer-events: auto; cursor: pointer;
+  font: 700 10px/16px var(--me-fuente); text-align: center; color: #fff; background: #C81E8C; border: 1px solid #fff;
+}
+kbd { font: 12px var(--me-fuente-mono); border: 1px solid var(--me-borde-control); border-radius: 4px; padding: 0 6px; }
+
 @media (max-width: 800px) {
   body { grid-template: "barra" auto "lienzo" minmax(0, 1fr) "capas" 22vh "inspector" 30vh / minmax(0, 1fr); }
 }
