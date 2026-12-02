@@ -42,7 +42,7 @@ Desde la raíz de tu proyecto:
 | Comando | Qué hace |
 | --- | --- |
 | `python Map_editor/motor/mapa.py` | `actualizar`, `validar` y `cambios`, con un resumen |
-| `python Map_editor/motor/mapa.py actualizar` | Detecta tokens y componentes, regenera `auto-*.js` y enlaza CSS, objetos y pantallas en `motor/index.html`. También genera `motor/compartidos.js`: qué archivos de interfaz comparten las apps (carpetas con `package.json`) y quién usa cada uno |
+| `python Map_editor/motor/mapa.py actualizar` | Detecta tokens y componentes, regenera `auto-*.js` y enlaza CSS, objetos y pantallas en `motor/index.html`. También genera `motor/compartidos.js` (con la clave `"galeria"` de `mapa.json`, `{"piezas": [...], "apps": {app: url}}`, Grupos muestra esas piezas reales en vez del dibujo): qué archivos de interfaz comparten las apps (carpetas con `package.json`) y quién usa cada uno |
 | `python Map_editor/motor/mapa.py validar` | Revisa `objetos/*.js` y `pantallas/*.js`. Sale con 1 si hay errores; un `origen` inexistente es solo un aviso |
 | `python Map_editor/motor/mapa.py cambios` | Lista archivos de interfaz nuevos, modificados o borrados y los objetos/pantallas afectados. Sale con 0 sin cambios y 1 con cambios |
 | `python Map_editor/motor/mapa.py revisado` | Da por vistos los cambios: guarda la foto actual en `motor/estado.json` |
@@ -82,6 +82,8 @@ Si la app está apagada, `Abrir mapa.exe` puede encenderla sin ventana:
 ```
 
 El ejecutable debe estar dentro del proyecto.
+
+Al abrir, `Abrir mapa.exe` ejecuta `mapa.py actualizar` (necesita Python en el PATH; sin él abre con los datos anteriores). Si `mapa.json` define galerías, cada una se rearma con `npm run galeria` solo cuando cambió su app o algo de `"galeria": {"fuentes": [...]}`.
 
 ## La simbiosis
 

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -113,4 +114,27 @@ func TestProxyYManejoEstatico(t *testing.T) {
 		t.Fatalf("Location no reescrito: %v %q", err, res.Header.Get("Location"))
 	}
 	res.Body.Close()
+}
+
+func TestActualizarDatos(t *testing.T) {
+	if _, err := exec.LookPath("python"); err != nil {
+		t.Skip("sin Python")
+	}
+	mapaDir := t.TempDir()
+	if err := actualizarDatos(mapaDir); err != nil {
+		t.Fatalf("sin mapa.py no hay nada que hacer: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(mapaDir, "motor"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := "import sys\nopen('hecho', 'w').write(sys.argv[1])\n"
+	if err := os.WriteFile(filepath.Join(mapaDir, "motor", "mapa.py"), []byte(script), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := actualizarDatos(mapaDir); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(mapaDir, "hecho")); err != nil || string(b) != "actualizar" {
+		t.Fatalf("no ejecutó actualizar: %q %v", b, err)
+	}
 }

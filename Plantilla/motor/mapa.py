@@ -12,6 +12,8 @@ import json
 import os
 import posixpath
 import re
+import shutil
+import subprocess
 import sys
 import webbrowser
 from html.parser import HTMLParser
@@ -456,6 +458,44 @@ def resolver(desde, spec, alias, todos):
     return None
 
 
+def mas_nuevo(carpetas):
+    """Fecha del archivo modificado más reciente, sin contar dependencias ni compilados."""
+    ultimo = 0.0
+    for carpeta in carpetas:
+        for actual, subs, nombres in os.walk(str(carpeta)):
+            subs[:] = [s for s in subs if s not in ("node_modules", "dist") and not s.startswith(".")]
+            for n in nombres:
+                ultimo = max(ultimo, os.path.getmtime(os.path.join(actual, n)))
+    return ultimo
+
+
+def armar_galerias(mapa, config):
+    """Rearma con "npm run galeria" la galería de cada app cuyas fuentes cambiaron. Si falla, avisa y sigue; devuelve si todas quedaron al día."""
+    al_dia = True
+    galeria = config.get("galeria") or {}
+    raiz = (mapa / config.get("raiz", "..")).resolve()
+    for app, url in galeria.get("apps", {}).items():
+        carpeta, salida = (raiz / app).resolve(), (mapa / "motor" / url).resolve()
+        if raiz not in carpeta.parents or mapa.resolve() not in salida.parents:
+            print("aviso: galería fuera del proyecto, no se arma: %s" % app)
+            continue
+        fuentes = [carpeta] + [raiz / f for f in galeria.get("fuentes", [])]
+        if salida.is_file() and salida.stat().st_mtime >= mas_nuevo(fuentes):
+            continue
+        npm = shutil.which("npm")
+        if not npm or not (carpeta / "node_modules").is_dir():
+            print("aviso: no se armó la galería de %s: falta npm o ejecutar npm install" % app)
+            al_dia = False
+            continue
+        print("armando la galería de %s..." % app, flush=True)
+        hecho = subprocess.run([npm, "run", "galeria"], cwd=str(carpeta), capture_output=True,
+                               text=True, encoding="utf-8", errors="replace")
+        if hecho.returncode:
+            print("aviso: falló la galería de %s:\n%s" % (app, (hecho.stdout + hecho.stderr)[-1500:]))
+            al_dia = False
+    return al_dia
+
+
 def compartidos(mapa, config, interfaz):
     """Datos de motor/compartidos.js: apps (carpetas con package.json) y quién usa cada archivo compartido."""
     todos, paquetes, tsconfigs = dict(interfaz), {}, {}
@@ -744,15 +784,24 @@ def actualizar(mapa):
     index = re.sub(r'(<html\b[^>]*?\sdata-proyecto=)"[^"]*"', lambda m: '%s"%s"' % (m[1], nombre), index, count=1)
     escribir(motor / "index.html", index)
 
+    galerias_al_dia = armar_galerias(mapa, config)
+    reparto = compartidos(mapa, config, archivos)
+    galeria = config.get("galeria") or {}  # páginas propias que muestran piezas reales en Grupos
+    for app in reparto["apps"]:
+        if app["id"] in galeria.get("apps", {}):
+            app["galeria"] = galeria["apps"][app["id"]]
+    for elem in reparto["elementos"]:
+        if elem["origen"] in galeria.get("piezas", []):
+            elem["galeria"] = True
     escribir(motor / "compartidos.js",
              "// Generado por mapa.py: no editar, se sobrescribe.\nwindow.MAPA_COMPARTIDOS = %s;\n"
-             % json.dumps(compartidos(mapa, config, archivos), ensure_ascii=False, separators=(",", ":")))
+             % json.dumps(reparto, ensure_ascii=False, separators=(",", ":")))
 
     if not (motor / "estado.json").exists():
         escribir(motor / "estado.json", a_json({"archivos": foto(archivos)}))
     print("actualizar: %d CSS con tokens, %d componentes pendientes, %d pantallas"
           % (len(tokens), len(fichas_comp), len(pantallas(mapa))))
-    return 0
+    return 0 if galerias_al_dia else 1
 
 
 def validar(mapa):

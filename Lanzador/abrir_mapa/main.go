@@ -57,6 +57,9 @@ func abrir() error {
 	if err != nil {
 		return err
 	}
+	if err := actualizarDatos(mapaDir); err != nil { // el .exe no tiene consola: el aviso va en una ventana
+		mostrarError("Map_editor", "No se pudieron actualizar todos los datos; el mapa abre con lo que hay.\n\n"+err.Error())
+	}
 	if strings.TrimSpace(cfg.UrlApp) == "" {
 		return abrirNavegador(indice)
 	}

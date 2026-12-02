@@ -322,6 +322,11 @@
       pintarVariante(cuerpo);
       return h('div', { class: 'variante' }, h('small', {}, nombreVariante(String(o.id), vi)), cuerpo);
     })));
+    const reales = el.galeria ? apps.filter((a) => a.galeria && usoDe(el, a)) : [];
+    const muestra = reales.length ? reales.map((a) => h('figure', { class: 'me-real' },
+      h('figcaption', {}, `${a.nombre}: componente real`),
+      h('iframe', { src: `${a.galeria}?pieza=${el.nombre}&tema=${tema()}`, title: `${nombreComp(el)} en ${a.nombre}`, loading: 'lazy' })))
+      : marcos.length ? marcos : h('p', {}, 'Sin dibujo en el catálogo (lógica sin parte visual o pendiente de dibujar).');
     return h('article', { class: 'me-comp', id },
       h('header', {}, h('h3', {}, nombreComp(el)), h('code', {}, el.origen),
         objs.map((o) => h('button', {
@@ -333,7 +338,7 @@
         return h('li', {}, h('strong', {}, a.nombre), ': ', u ? u.largo : 'no lo usa',
           u?.archivos.length ? h('details', {}, h('summary', {}, 'Ver archivos'), u.archivos.map((r) => h('code', {}, r))) : null);
       })),
-      marcos.length ? marcos : h('p', {}, 'Sin dibujo en el catálogo (lógica sin parte visual o pendiente de dibujar).'));
+      muestra);
   }
 
   function pintarGrupos() {
@@ -1653,6 +1658,10 @@
     apariencia(e, t);
     guardar();
     mundo.querySelectorAll('.vcuerpo').forEach(pintarVariante);
+    vistaGrupos.querySelectorAll('.me-real iframe').forEach((f) => {
+      const raizReal = f.contentDocument?.documentElement;
+      if (raizReal) raizReal.dataset.theme = tema();
+    });
     if (vistaActual === 'app') pintarApp();
     if (vistaActual === 'grupos') pintarGrupos();
     aplicarMarcasGrupos();
