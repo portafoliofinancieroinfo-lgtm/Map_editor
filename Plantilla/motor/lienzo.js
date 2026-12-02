@@ -309,21 +309,12 @@
 
   function usoDe(el, app) {
     const u = el.usos[app.id];
-    if (u?.directo?.length) return { corto: `● ${u.directo.length}`, largo: `directo en ${u.directo.length} archivo(s)`, archivos: u.directo };
-    if (u?.via?.length) return { corto: '○ indirecto', largo: `indirecto, a través de ${u.via.map(archivo).join(', ')}`, archivos: [] };
+    if (u?.directo?.length) return { largo: `directo en ${u.directo.length} archivo(s)`, archivos: u.directo };
+    if (u?.via?.length) return { largo: `indirecto, a través de ${u.via.map(archivo).join(', ')}`, archivos: [] };
     return null;
   }
 
-  function tablaReparto(apps, elementos) {
-    return h('table', { class: 'me-reparto' },
-      h('caption', {}, '● lo importa directamente (número de archivos) · ○ le llega por otra pieza compartida · — no lo usa'),
-      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Compartido'), apps.map((a) => h('th', { scope: 'col' }, a.nombre)))),
-      h('tbody', {}, elementos.map((el) => h('tr', {},
-        h('th', { scope: 'row' }, h('a', { href: '#' + idComp(el.origen) }, nombreComp(el)), h('small', {}, archivo(el.origen))),
-        apps.map((a) => { const u = usoDe(el, a); return h('td', { title: u?.largo || 'no lo usa', 'aria-label': u?.largo || 'no lo usa' }, u?.corto || '—'); })))));
-  }
-
-  function fichaCompartida(el, apps) {
+  function fichaCompartida(el, apps, id) {
     const objs = dibujos(el.origen);
     const marcos = objs.map((o) => h('div', { class: 'marco' }, (o.variantes || []).map((v, vi) => {
       const cuerpo = h('div', { class: 'vcuerpo', 'data-obj': o.id, 'data-vi': vi });
@@ -331,7 +322,7 @@
       pintarVariante(cuerpo);
       return h('div', { class: 'variante' }, h('small', {}, nombreVariante(String(o.id), vi)), cuerpo);
     })));
-    return h('article', { class: 'me-comp', id: idComp(el.origen) },
+    return h('article', { class: 'me-comp', id },
       h('header', {}, h('h3', {}, nombreComp(el)), h('code', {}, el.origen),
         objs.map((o) => h('button', {
           type: 'button',
@@ -353,27 +344,19 @@
         : 'Falta motor/compartidos.js: ejecute "python motor/mapa.py actualizar" y recargue.'));
       return;
     }
-    const app = apps.find((a) => a.id === datos.appGrupos);
-    const visibles = app ? elementos.filter((el) => usoDe(el, app)) : elementos;
-    const filtro = (id, texto) => h('button', {
-      type: 'button', class: (app?.id || '') === id && 'principal', 'aria-pressed': String((app?.id || '') === id),
-      onclick: () => { datos.appGrupos = id; guardar(); pintarGrupos(); construirCapas(); }
-    }, texto);
+    const columna = (titulo, lista, appsFicha, conId) => h('section', { class: 'me-columna', 'aria-label': titulo, tabindex: '0' },
+      h('h2', {}, `${titulo} (${lista.length})`),
+      lista.map((el) => fichaCompartida(el, appsFicha, conId && idComp(el.origen))));
     vistaGrupos.replaceChildren(
-      h('h2', {}, 'Lo que comparten las apps y cómo se reparte'),
-      h('div', { class: 'me-filtro', role: 'group', 'aria-label': 'Filtrar por app' },
-        filtro('', `Todo (${elementos.length})`),
-        apps.map((a) => filtro(a.id, `${a.nombre} (${elementos.filter((el) => usoDe(el, a)).length})`))),
-      visibles.length
-        ? h('div', { class: 'me-tabla' }, tablaReparto(app ? [app] : apps, visibles))
-        : h('p', {}, `${app.nombre} no usa nada compartido.`),
-      ...visibles.map((el) => fichaCompartida(el, app ? [app] : apps)));
+      columna('Todo', elementos, apps, true),
+      // una columna por app; las que no usan nada compartido no ocupan sitio
+      ...apps.map((a) => [a, elementos.filter((el) => usoDe(el, a))]).filter(([, suyos]) => suyos.length)
+        .map(([a, suyos]) => columna(a.nombre, suyos, [a])));
   }
 
   function capasGrupos() {
-    const app = compartidos().apps.find((a) => a.id === datos.appGrupos);
     return h('details', { open: true }, h('summary', {}, 'Compartidos'),
-      compartidos().elementos.filter((el) => !app || usoDe(el, app)).map((el) => h('button', {
+      compartidos().elementos.map((el) => h('button', {
         type: 'button', class: 'capas-obj', 'data-busca': plano(`${nombreComp(el)} ${el.origen}`), title: el.origen,
         onclick: () => document.getElementById(idComp(el.origen))?.scrollIntoView({ block: 'start' })
       }, h('span', {}, nombreComp(el)))));

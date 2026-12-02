@@ -54,7 +54,7 @@ Si un comando no puede ejecutarse (por ejemplo, falta un marcador en `motor/inde
 
 1. **Alterna entre `App` y `Catálogo`.**
    - **`App`** muestra la recreación interactiva completa de tu aplicación: entra a los módulos haciendo clic en el menú lateral o en botones, cambia de pestañas, prueba estados (con datos / vacío) y abre diálogos modales. Puedes probarla en **Escritorio**, **Tablet** o **Móvil**.
-   - **`Grupos`** muestra completas las piezas que comparten varias apps y cómo se reparten entre ellas (tabla y filtro por app). Los datos salen de `python motor/mapa.py actualizar`.
+   - **`Grupos`** muestra completas las piezas que comparten varias apps en columnas lado a lado: todas y las que usa cada app. Los datos salen de `python motor/mapa.py actualizar`.
    - **`Catálogo`** muestra el lienzo infinito con todos tus objetos y variantes lado a lado. La rueda acerca y aleja; arrastra el fondo (o espacio y arrastrar) para desplazarte; **Ajustar** encuadra todo.
 2. **Compara estilos y temas.** Elige un estilo en el selector (`Actual`, `A`, `B`) y cambia entre modo claro y oscuro: tanto el catálogo como la app completa reaccionan al instante usando las variables CSS.
 3. **Inspecciona y prueba cambios.** El **clic izquierdo** usa la app (y suelta la selección); el **clic derecho** elige un elemento para editarlo o comentarlo. Edita en el inspector su color, fondo, borde, radio o tamaño de letra. Vaciar el campo quita la edición. Cada edición vale para ese estilo y tema, y **no modifica ningún archivo**.

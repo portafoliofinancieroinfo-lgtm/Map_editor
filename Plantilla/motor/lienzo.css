@@ -78,21 +78,14 @@ body {
 .vcuerpo .me-sel, #vistaApp .me-sel { outline: 2px solid var(--me-seleccion) !important; outline-offset: 1px; }
 
 /* ---------- Vista Grupos ---------- */
-#vistaGrupos { grid-area: lienzo; overflow: auto; padding: 20px; min-height: 0; }
-#vistaGrupos h2 { font-size: 18px; margin: 0 0 12px; }
-.me-filtro { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
-#vistaGrupos :is(.me-filtro, .me-comp > header) button {
+#vistaGrupos { grid-area: lienzo; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(300px, 1fr); gap: 12px; overflow-x: auto; padding: 12px; min-height: 0; }
+.me-columna { overflow: auto; min-height: 0; border: 1px solid var(--me-borde-control); border-radius: 12px; padding: 0 10px 10px; }
+.me-columna > h2 { position: sticky; top: 0; z-index: 2; background: var(--me-lienzo); font-size: 16px; margin: 0 0 10px; padding: 10px 0 8px; border-bottom: 1px solid var(--me-borde); }
+#vistaGrupos .me-comp > header button {
   font: inherit; color: inherit; background: var(--me-panel); border: 1px solid var(--me-borde-control); border-radius: 6px; padding: 4px 8px; cursor: pointer;
 }
-#vistaGrupos .me-filtro button.principal { background: var(--me-acento); color: var(--me-acento-texto-solido); border-color: var(--me-acento); }
-.me-tabla { overflow-x: auto; margin-bottom: 24px; }
-.me-reparto { border-collapse: collapse; background: var(--me-panel); }
-.me-reparto caption { caption-side: bottom; text-align: left; color: var(--me-texto-2); font-size: 12px; padding-top: 6px; }
-.me-reparto :is(th, td) { border: 1px solid var(--me-borde); padding: 4px 10px; text-align: center; }
-.me-reparto tbody th { text-align: left; }
-.me-reparto small { display: block; font-weight: 400; color: var(--me-texto-2); }
-.me-reparto a { color: var(--me-texto); }
-.me-comp { background: var(--me-panel); border: 1px solid var(--me-borde); border-radius: 12px; padding: 16px; margin-bottom: 20px; max-width: 1000px; }
+.me-comp { background: var(--me-panel); border: 1px solid var(--me-borde); border-radius: 10px; padding: 10px; margin-bottom: 12px; }
+.me-comp ul { padding-left: 18px; }
 .me-comp > header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .me-comp h3 { margin: 0; font-size: 15px; }
 .me-comp code { font: 11px var(--me-fuente-mono); color: var(--me-texto-2); overflow-wrap: anywhere; }
