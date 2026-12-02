@@ -75,7 +75,8 @@ Las ediciones y comentarios se guardan en el `localStorage` del navegador, con l
 ### Lo que el mapa hace por tu app
 
 - **Autodetección.** Encuentra tokens y componentes ignorando `node_modules`, `dist`, `build`, `out`, `.next`, `vendor`, `.git`, entornos virtuales, carpetas ocultas, enlaces simbólicos y su propia carpeta. Si no tienes pantallas propias en `pantallas/`, genera `pantallas/auto-00-app.js` con un resumen navegable.
-- **`motor/mapa.json`.** Ajusta `proyecto`, `raiz` (siempre relativa a `Map_editor/`), `tokens` y `ignorar` (patrones `fnmatch`).
+- **`motor/mapa.json`.** Ajusta `proyecto`, `raiz` (siempre relativa a `Map_editor/`), `tokens`, `ignorar` (patrones `fnmatch`) y opcionalmente `url_app`.
+- **Modo App real en vivo (`url_app`).** Si tu aplicación corre en local (por ejemplo `"url_app": "http://127.0.0.1:8080"` en `motor/mapa.json`), `Abrir mapa.exe` levanta un proxy local mismo-origen que carga **tu aplicación real** dentro de la vista **App**: navegas módulos, formularios, tablas y APIs reales mientras pruebas los estilos `Actual / A / B` y claro/oscuro en vivo, inspeccionas elementos y copias los cambios en CSS/componentes. Si `url_app` está en `null` o ausente, `Abrir mapa.exe` abre el modo estático (`file://`).
 - **Módulos y pantallas propias.** Lo que escribas en `objetos/` y `pantallas/` (salvo `auto-*.js`) es tuyo y nunca se sobrescribe.
 - **Estilos propuestos.** Las opciones del selector `#selEstilo` de `motor/index.html` definen los estilos válidos. `motor/estilos.css` trae dos ejemplos, A y B, que redefinen variables dentro de `.marco`.
 

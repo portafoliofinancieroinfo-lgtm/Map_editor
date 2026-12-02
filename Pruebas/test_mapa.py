@@ -203,9 +203,20 @@ class PruebaMapa(unittest.TestCase):
 
     def test_raiz_absoluta_y_csp(self):
         self.instalar()
-        self.assertIn("script-src-attr 'none'", (self.mapa / "motor" / "index.html").read_text(encoding="utf-8"))
+        index = (self.mapa / "motor" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("script-src-attr 'none'", index)
+        self.assertIn("frame-src 'self'", index)
         for raiz in ("/fuera", "C:fuera", "\\fuera"):
             self.poner(self.mapa / "motor" / "mapa.json", json.dumps({"proyecto": "x", "raiz": raiz}))
+            self.correr("actualizar", codigo=2)
+
+    def test_url_app_en_mapa_json(self):
+        self.instalar()
+        for buena in ("http://127.0.0.1:8080", "http://localhost:3000"):
+            self.poner(self.mapa / "motor" / "mapa.json", json.dumps({"proyecto": "x", "raiz": "..", "url_app": buena}))
+            self.correr("actualizar")
+        for mala in ("https://externo.invalid", "http://192.168.1.5:8080", "http://127.0.0.1:8080/sub"):
+            self.poner(self.mapa / "motor" / "mapa.json", json.dumps({"proyecto": "x", "raiz": "..", "url_app": mala}))
             self.correr("actualizar", codigo=2)
 
     @unittest.skipUnless(NODE, "sin node en PATH")

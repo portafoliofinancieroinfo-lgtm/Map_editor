@@ -26,9 +26,10 @@ python Map_editor/motor/mapa.py validar
 - Usa las variables CSS de la app (`var(--...)`). Las clases que necesites van en `objetos/objetos.css`.
 - Si creas un módulo, ejecuta `actualizar` para que quede enlazado en `motor/index.html`.
 
-## 3. Recrea la app interactiva (`pantallas/`)
+## 3. Vista App: en vivo (app real) o pantallas estáticas (`pantallas/`)
 
-Cuando existan pantallas propias en `pantallas/`, la vista **App** permite navegar entre módulos haciendo clic, probar estados visuales, abrir diálogos, cambiar tema/estilo y usar **Inspeccionar** (o `Alt+clic`) para editar o comentar cualquier elemento.
+- **App real en vivo (recomendado cuando la app tiene servidor local):** añade `"url_app": "http://127.0.0.1:<puerto>"` (o `localhost`) en `motor/mapa.json`. Al abrir `Abrir mapa.exe`, `Map_editor` conecta la vista **App** directamente a la app real por proxy mismo-origen para navegarla de verdad, probar estilos/tema en vivo, inspeccionar y comentar rutas reales.
+- **Pantallas estáticas (`pantallas/`):** cuando no hay servidor (`file://`), la vista **App** muestra los archivos de `pantallas/*.js` y permite navegar entre ellos mediante atributos declarativos.
 
 - `pantallas/00-app.js`: opcional, define `MAPA.app({ "nombre", "inicio", "marco" })` con el marco común (barra lateral, cabecera) y un contenedor `data-slot="pantalla"` donde se inyecta la pantalla activa.
 - `pantallas/10-modulo.js`, etc.: cada archivo define una pantalla con `MAPA.pantalla(...)` en **JSON estricto**.

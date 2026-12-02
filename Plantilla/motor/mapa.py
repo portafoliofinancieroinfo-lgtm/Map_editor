@@ -71,13 +71,19 @@ def leer_config(mapa):
         textos = lambda v: isinstance(v, list) and all(isinstance(x, str) for x in v)
         c.setdefault("tokens", None)
         c.setdefault("ignorar", [])
+        c.setdefault("url_app", None)
+        url_app = c["url_app"]
+        url_valida = url_app is None or (
+            isinstance(url_app, str)
+            and re.match(r"^http://(127\.0\.0\.1|localhost)(:\d+)?/?$", url_app.strip(), re.I) is not None
+        )
         valido = (isinstance(c["proyecto"], str) and isinstance(c["raiz"], str)
                   and not re.match(r"[\\/]|[A-Za-z]:", c["raiz"]) and (c["tokens"] is None or textos(c["tokens"]))
-                  and textos(c["ignorar"]))
+                  and textos(c["ignorar"]) and url_valida)
     except (ValueError, KeyError, TypeError, AttributeError):
         valido = False
     if not valido:
-        raise Fallo("%s inválido: se espera proyecto, raiz (relativa), tokens (null o lista), ignorar (lista)" % archivo)
+        raise Fallo("%s inválido: se espera proyecto, raiz (relativa), tokens (null o lista), ignorar (lista), url_app (null o http://127.0.0.1|localhost)" % archivo)
     return c
 
 

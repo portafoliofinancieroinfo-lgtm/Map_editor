@@ -1,12 +1,28 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
+	"os/signal"
+	"path"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
+
+type configMapa struct {
+	Proyecto string `json:"proyecto"`
+	Raiz     string `json:"raiz"`
+	UrlApp   string `json:"url_app"`
+}
 
 func main() {
 	if err := abrir(); err != nil {
@@ -22,11 +38,186 @@ func abrir() error {
 	if err != nil {
 		return err
 	}
-	indice := filepath.Join(filepath.Dir(exe), "motor", "index.html")
+	mapaDir := filepath.Dir(exe)
+	indice := filepath.Join(mapaDir, "motor", "index.html")
 	if _, err := os.Stat(indice); err != nil {
 		return fmt.Errorf("falta %s", indice)
 	}
-	return abrirNavegador(indice)
+	cfg, err := leerConfig(mapaDir)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(cfg.UrlApp) == "" {
+		return abrirNavegador(indice)
+	}
+	target, err := validarUrlApp(cfg.UrlApp)
+	if err != nil {
+		return err
+	}
+	raizProyecto := filepath.Clean(filepath.Join(mapaDir, cfg.Raiz))
+	relMapa, err := filepath.Rel(raizProyecto, mapaDir)
+	if err != nil || strings.HasPrefix(relMapa, "..") {
+		return fmt.Errorf("raiz inválida en motor/mapa.json: %s", cfg.Raiz)
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{Handler: nuevoHandler(mapaDir, raizProyecto, cfg, target)}
+	urlInicio := fmt.Sprintf("http://%s/__mapa__/%s/motor/index.html", ln.Addr().String(), filepath.ToSlash(relMapa))
+
+	fmt.Printf("Map_editor (%s) en %s\n", cfg.Proyecto, urlInicio)
+	fmt.Printf("Conectado en vivo a %s  (Ctrl+C o cierre esta ventana para apagar)\n", target.String())
+
+	go func() { _ = srv.Serve(ln) }()
+	_ = abrirNavegador(urlInicio)
+
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt)
+	<-sig
+	return srv.Close()
+}
+
+func leerConfig(mapaDir string) (configMapa, error) {
+	var cfg configMapa
+	ruta := filepath.Join(mapaDir, "motor", "mapa.json")
+	b, err := os.ReadFile(ruta)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return cfg, nil
+		}
+		return cfg, err
+	}
+	b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		return cfg, fmt.Errorf("motor/mapa.json inválido: %w", err)
+	}
+	return cfg, nil
+}
+
+func validarUrlApp(raw string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "http" {
+		return nil, fmt.Errorf("url_app debe usar http://127.0.0.1 o http://localhost: %s", raw)
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != "127.0.0.1" && host != "localhost" {
+		return nil, fmt.Errorf("url_app solo permite direcciones locales (127.0.0.1 o localhost): %s", raw)
+	}
+	if u.Path != "" && u.Path != "/" {
+		return nil, fmt.Errorf("url_app no debe incluir subruta: %s", raw)
+	}
+	u.Path = ""
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u, nil
+}
+
+func esRutaBloqueada(rel string) bool {
+	norm := strings.ReplaceAll(rel, "\\", "/")
+	if strings.Contains(norm, "..") {
+		return true
+	}
+	limpia := path.Clean("/" + norm)
+	if limpia == "/" {
+		return true
+	}
+	for _, seg := range strings.Split(strings.TrimPrefix(limpia, "/"), "/") {
+		if seg == "" || seg == ".." || strings.HasPrefix(seg, ".") {
+			return true
+		}
+		low := strings.ToLower(seg)
+		if low == "datos_local" || low == "datos" || low == "node_modules" {
+			return true
+		}
+	}
+	ext := strings.ToLower(path.Ext(limpia))
+	switch ext {
+	case ".db", ".db-wal", ".db-shm", ".enc", ".exe", ".key":
+		return true
+	}
+	return false
+}
+
+func nuevoHandler(mapaDir, raizProyecto string, cfg configMapa, target *url.URL) http.Handler {
+	baseTarget := target.Scheme + "://" + target.Host
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	origDirector := proxy.Director
+	proxy.Director = func(req *http.Request) {
+		proxyHost := req.Host
+		origDirector(req)
+		req.Host = target.Host
+		for _, h := range []string{"Origin", "Referer"} {
+			if v := req.Header.Get(h); v != "" && proxyHost != "" {
+				v = strings.Replace(v, "http://"+proxyHost, baseTarget, 1)
+				v = strings.Replace(v, "https://"+proxyHost, baseTarget, 1)
+				req.Header.Set(h, v)
+			}
+		}
+	}
+	proxy.ModifyResponse = func(resp *http.Response) error {
+		resp.Header.Del("X-Frame-Options")
+		resp.Header.Del("Content-Security-Policy")
+		if loc := resp.Header.Get("Location"); loc != "" && strings.HasPrefix(loc, baseTarget) {
+			rel := strings.TrimPrefix(loc, baseTarget)
+			if rel == "" {
+				rel = "/"
+			}
+			resp.Header.Set("Location", rel)
+		}
+		return nil
+	}
+	proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, err error) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusBadGateway)
+		fmt.Fprintf(w, `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>App apagada</title>
+<style>body{font-family:system-ui,sans-serif;max-width:520px;margin:48px auto;padding:0 20px;line-height:1.5;color:#1b1d21}
+code{background:#eef0f4;padding:2px 6px;border-radius:4px}button{padding:8px 14px;border-radius:8px;border:1px solid #2f5fd0;background:#2f5fd0;color:#fff;cursor:pointer;font:inherit}</style>
+</head><body><h2>La aplicación no está encendida</h2>
+<p>No se pudo conectar con <code>%s</code> (%v).</p>
+<p>Abre primero tu aplicación y luego pulsa reintentar.</p>
+<button type="button" onclick="location.reload()">Reintentar</button></body></html>`, baseTarget, err)
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/__mapa_meta__", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"modo":     "vivo",
+			"proyecto": cfg.Proyecto,
+			"url_app":  baseTarget,
+			"mapa":     filepath.Base(mapaDir),
+		})
+	})
+	mux.HandleFunc("/__mapa__/", func(w http.ResponseWriter, r *http.Request) {
+		rel := strings.TrimPrefix(r.URL.Path, "/__mapa__/")
+		rawRel := strings.TrimPrefix(r.URL.EscapedPath(), "/__mapa__/")
+		if strings.Contains(rawRel, "..") || esRutaBloqueada(rel) {
+			http.Error(w, "Prohibido", http.StatusForbidden)
+			return
+		}
+		full := filepath.Join(raizProyecto, filepath.FromSlash(path.Clean("/"+rel)))
+		comprobacion, err := filepath.Rel(raizProyecto, full)
+		if err != nil || strings.HasPrefix(comprobacion, "..") {
+			http.Error(w, "Prohibido", http.StatusForbidden)
+			return
+		}
+		info, err := os.Stat(full)
+		if err != nil || info.IsDir() {
+			http.NotFound(w, r)
+			return
+		}
+		f, err := os.Open(full)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		defer f.Close()
+		http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+	})
+	mux.Handle("/", proxy)
+	return mux
 }
 
 func abrirNavegador(ruta string) error {

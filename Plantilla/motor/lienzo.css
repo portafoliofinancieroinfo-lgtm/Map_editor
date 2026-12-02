@@ -84,6 +84,14 @@ body {
   width: 100%; min-height: calc(100vh - 96px); padding: 0; overflow: hidden;
   box-shadow: 0 8px 28px rgb(0 0 0 / .1);
 }
+#appFrame {
+  width: 100%; height: calc(100vh - 96px); border: 1px solid var(--me-borde-fuerte); border-radius: 10px;
+  background: var(--me-panel); box-shadow: 0 8px 28px rgb(0 0 0 / .12); display: block;
+}
+.me-ruta {
+  font: 12px var(--me-fuente-mono); color: var(--me-texto-2);
+  background: var(--me-lienzo); border: 1px solid var(--me-borde); border-radius: 6px; padding: 3px 8px;
+}
 #vistaApp.inspeccionando [data-slot="pantalla"] *, #vistaApp.inspeccionando .app-dialogo-cuerpo * { cursor: crosshair !important; }
 #vistaApp.inspeccionando [data-slot="pantalla"] *:hover, #vistaApp.inspeccionando .app-dialogo-cuerpo *:hover {
   outline: 1px dashed var(--me-seleccion);

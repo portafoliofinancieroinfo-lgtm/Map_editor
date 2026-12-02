@@ -1,4 +1,4 @@
-/* Motor del mapa visual (Catálogo + App interactiva). Sin dependencias; funciona con file://. */
+/* Motor del mapa visual (Catálogo + App interactiva/en vivo). Sin dependencias; funciona con file:// o proxy local. */
 (function () {
   'use strict';
 
@@ -11,7 +11,7 @@
   const raiz = document.documentElement;
   const lienzo = $('lienzo'), mundo = $('mundo'), inspector = $('inspector');
   const vistaApp = $('vistaApp'), appContenedor = $('appContenedor');
-  const appMarco = $('appMarco'), appDialogo = $('appDialogo');
+  const appMarco = $('appMarco'), appFrame = $('appFrame'), appDialogo = $('appDialogo');
 
   /* Crea nodos; todo texto entra como nodo de texto, así lo escrito por el usuario queda escapado. */
   function h(etiqueta, attrs, ...hijos) {
@@ -63,8 +63,25 @@
   const nombreContexto = (x) => `${x.estilo === 'actual' ? 'Actual' : x.estilo}, ${x.tema === 'dark' ? 'oscuro' : 'claro'}`;
   const nombreVariante = (id, vi) => objetos.get(id)?.variantes?.[vi]?.nombre || `Variante ${vi + 1}`;
   const esPantalla = (x) => x && x.tipo === 'pantalla';
+  const esVivo = (x) => x && x.tipo === 'vivo';
 
-  /* ---------- elementos dentro de una variante o pantalla ---------- */
+  /* ---------- estado de vistas y modo en vivo ---------- */
+  let appEnVivo = false;
+  let ultimaRutaViva = '/';
+  const rutasVisitadas = new Set(['/']);
+  datos.ediciones.forEach((e) => { if (esVivo(e) && e.rutaApp) rutasVisitadas.add(e.rutaApp); });
+  datos.comentarios.forEach((c) => { if (esVivo(c) && c.rutaApp) rutasVisitadas.add(c.rutaApp); });
+
+  let vistaActual = datos.vista && (datos.vista === 'app' || datos.vista === 'catalogo')
+    ? datos.vista
+    : (pantallas.length ? 'app' : 'catalogo');
+  let modoApp = 'navegar'; // 'navegar' | 'inspeccionar'
+  let pantallaActiva = (datos.pantallaActiva && mapaPantallas.has(datos.pantallaActiva))
+    ? datos.pantallaActiva
+    : ((appConfig?.inicio && mapaPantallas.has(appConfig.inicio)) ? appConfig.inicio : (pantallas[0] ? String(pantallas[0].id) : null));
+  let dialogoActivo = null;
+
+  /* ---------- elementos dentro de una variante, pantalla o app en vivo ---------- */
   const firma = (el) => el.tagName.toLowerCase() + [...el.classList].filter((c) => c !== 'me-sel').map((c) => '.' + c).join('');
   function ruta(el, cuerpo) {
     const r = [];
@@ -76,17 +93,23 @@
   const slotPantalla = () => appMarco.querySelector('[data-slot="pantalla"]') || appMarco;
   const cuerpoDialogo = () => appDialogo.querySelector('.app-dialogo-cuerpo');
 
-  let vistaActual = datos.vista && (datos.vista === 'app' || datos.vista === 'catalogo')
-    ? datos.vista
-    : (pantallas.length ? 'app' : 'catalogo');
-  let modoApp = 'navegar'; // 'navegar' | 'inspeccionar'
-  let pantallaActiva = (datos.pantallaActiva && mapaPantallas.has(datos.pantallaActiva))
-    ? datos.pantallaActiva
-    : ((appConfig?.inicio && mapaPantallas.has(appConfig.inicio)) ? appConfig.inicio : (pantallas[0] ? String(pantallas[0].id) : null));
-  let dialogoActivo = null;
+  function docVivo() {
+    try { return appEnVivo ? appFrame.contentDocument : null; }
+    catch { return null; }
+  }
+  function rutaActualVivo() {
+    try {
+      const l = appFrame.contentWindow?.location;
+      return l ? (l.pathname + l.search + l.hash) || '/' : '/';
+    } catch { return ultimaRutaViva; }
+  }
 
   const cuerpoDeSel = (s) => {
     if (!s) return null;
+    if (esVivo(s)) {
+      const d = docVivo();
+      return d && s.rutaApp === rutaActualVivo() ? d.body : null;
+    }
     if (esPantalla(s)) {
       if (s.dialogo) return dialogoActivo === s.dialogo ? cuerpoDialogo() : null;
       return pantallaActiva === s.pantalla ? slotPantalla() : null;
@@ -97,6 +120,7 @@
     a && b && (a.tipo || 'obj') === (b.tipo || 'obj')
     && a.obj === b.obj && a.vi === b.vi
     && a.pantalla === b.pantalla && a.dialogo === b.dialogo
+    && a.rutaApp === b.rutaApp
     && a.ruta === b.ruta && a.firma === b.firma
   );
   const delContexto = (x) => x.estilo === estilo() && x.tema === tema();
@@ -112,7 +136,7 @@
   function pintarVariante(cuerpo) {
     const id = cuerpo.dataset.obj, vi = +cuerpo.dataset.vi;
     cuerpo.innerHTML = objetos.get(id).variantes[vi].html || ''; // html de objetos/*.js: código propio
-    aplicarEdiciones(cuerpo, (e) => !esPantalla(e) && e.obj === id && e.vi === vi);
+    aplicarEdiciones(cuerpo, (e) => !esPantalla(e) && !esVivo(e) && e.obj === id && e.vi === vi);
   }
 
   /* ---------- lienzo (Catálogo) ---------- */
@@ -138,12 +162,137 @@
       .forEach((t) => t.classList.add('ancha'));
   }
 
-  /* ---------- vista App interactiva ---------- */
+  /* ---------- app real en vivo (proxy mismo origen) ---------- */
+  function cssEstilosPropuestos() {
+    const reglas = [];
+    for (const hoja of document.styleSheets) {
+      if (!hoja.href || !/\/estilos\.css(\?|$)/.test(hoja.href)) continue;
+      try {
+        for (const r of hoja.cssRules) reglas.push(r.cssText.replace(/\.marco\b/g, ''));
+      } catch { /* hoja inaccesible */ }
+    }
+    return reglas.join('\n');
+  }
+
+  function sincronizarEstilosVivo() {
+    const d = docVivo();
+    if (!d || !d.head || !d.documentElement) return;
+    d.documentElement.dataset.theme = tema();
+    d.documentElement.classList.toggle('dark', tema() === 'dark');
+    d.documentElement.dataset.estilo = estilo();
+    d.documentElement.classList.toggle('me-inspeccionando', modoApp === 'inspeccionar');
+
+    let est = d.getElementById('me-live-estilos');
+    if (!est) {
+      est = d.createElement('style');
+      est.id = 'me-live-estilos';
+      d.head.appendChild(est);
+    }
+    const textoEst = cssEstilosPropuestos();
+    if (est.textContent !== textoEst) est.textContent = textoEst;
+
+    if (!d.getElementById('me-live-ui')) {
+      const ui = d.createElement('style');
+      ui.id = 'me-live-ui';
+      ui.textContent =
+        '.me-sel{outline:2px solid #C81E8C !important;outline-offset:1px !important;}'
+        + 'html.me-inspeccionando *{cursor:crosshair !important;}'
+        + 'html.me-inspeccionando *:hover{outline:1px dashed #C81E8C !important;}';
+      d.head.appendChild(ui);
+    }
+  }
+
+  function aplicarEdicionesVivas() {
+    const d = docVivo();
+    if (!d || !d.body) return;
+    d.querySelectorAll('[data-me-props]').forEach((el) => {
+      for (const prop of el.dataset.meProps.split(',')) {
+        if (prop) el.style.removeProperty(prop);
+      }
+      delete el.dataset.meProps;
+    });
+    const actual = rutaActualVivo();
+    datos.ediciones.filter((e) => esVivo(e) && e.rutaApp === actual && delContexto(e)).forEach((e) => {
+      const el = porRuta(d.body, e.ruta);
+      if (el && firma(el) === e.firma) {
+        el.style.setProperty(e.prop, e.despues, 'important');
+        const prev = el.dataset.meProps ? el.dataset.meProps.split(',') : [];
+        if (!prev.includes(e.prop)) prev.push(e.prop);
+        el.dataset.meProps = prev.join(',');
+      }
+    });
+  }
+
+  function actualizarRutaViva(forzar) {
+    if (!appEnVivo) return;
+    const r = rutaActualVivo();
+    $('rutaApp').textContent = r;
+    if (r !== ultimaRutaViva || forzar) {
+      ultimaRutaViva = r;
+      rutasVisitadas.add(r);
+      aplicarEdicionesVivas();
+      if (vistaActual === 'app') {
+        construirCapas();
+        if (!sel || (esVivo(sel) && sel.rutaApp !== r)) seleccionar({ tipo: 'vivo', rutaApp: r });
+      }
+    }
+  }
+
+  function conectarDocVivo() {
+    const d = docVivo();
+    if (!d || !d.body) return;
+    sincronizarEstilosVivo();
+    actualizarRutaViva(true);
+    if (d.__meConectado) return;
+    d.__meConectado = true;
+
+    d.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || (modoApp !== 'inspeccionar' && !e.altKey)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const target = e.target;
+      const r = target === d.body ? '' : ruta(target, d.body);
+      seleccionar({ tipo: 'vivo', rutaApp: rutaActualVivo(), ruta: r, firma: firma(target) });
+    }, true);
+
+    d.addEventListener('click', (e) => {
+      if (modoApp === 'inspeccionar' || e.altKey) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+
+    d.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') seleccionar({ tipo: 'vivo', rutaApp: rutaActualVivo() });
+    });
+
+    const w = appFrame.contentWindow;
+    if (w) {
+      w.addEventListener('hashchange', () => setTimeout(() => actualizarRutaViva(false), 50));
+      w.addEventListener('popstate', () => setTimeout(() => actualizarRutaViva(false), 50));
+    }
+  }
+
+  appFrame.addEventListener('load', conectarDocVivo);
+  setInterval(() => {
+    if (!appEnVivo || vistaActual !== 'app') return;
+    const d = docVivo();
+    if (!d || !d.body) return;
+    if (!d.getElementById('me-live-estilos')) sincronizarEstilosVivo();
+    if (rutaActualVivo() !== ultimaRutaViva) actualizarRutaViva(false);
+  }, 400);
+
+  /* ---------- vista App estática (fallback cuando no hay proxy en vivo) ---------- */
   function pintarApp() {
+    if (appEnVivo) {
+      sincronizarEstilosVivo();
+      aplicarEdicionesVivas();
+      return;
+    }
     if (!pantallas.length) {
       appMarco.replaceChildren(h('div', { class: 'vacio' },
         h('h2', {}, 'Sin pantallas definidas'),
-        h('p', {}, 'Cree archivos en pantallas/*.js con MAPA.pantalla(...) o ejecute python maps/mapa.py actualizar.')));
+        h('p', {}, 'Cree archivos en pantallas/*.js con MAPA.pantalla(...) o configure "url_app" en motor/mapa.json.')));
       return;
     }
     if (!pantallaActiva || !mapaPantallas.has(pantallaActiva)) pantallaActiva = String(pantallas[0].id);
@@ -198,27 +347,21 @@
     dialogoActivo = null;
     guardar();
     pintarApp();
-    if (vistaActual === 'app') {
-      seleccionar({ tipo: 'pantalla', pantalla: id });
-    }
+    if (vistaActual === 'app') seleccionar({ tipo: 'pantalla', pantalla: id });
   }
 
   function abrirDialogo(id) {
     if (!mapaDialogos.has(id)) return;
     dialogoActivo = id;
     pintarDialogo();
-    if (vistaActual === 'app') {
-      seleccionar({ tipo: 'pantalla', pantalla: mapaDialogos.get(id).pantallaId, dialogo: id });
-    }
+    if (vistaActual === 'app') seleccionar({ tipo: 'pantalla', pantalla: mapaDialogos.get(id).pantallaId, dialogo: id });
   }
 
   function cerrarDialogo() {
     if (!dialogoActivo) return;
     dialogoActivo = null;
     pintarDialogo();
-    if (vistaActual === 'app') {
-      seleccionar({ tipo: 'pantalla', pantalla: pantallaActiva });
-    }
+    if (vistaActual === 'app') seleccionar({ tipo: 'pantalla', pantalla: pantallaActiva });
   }
 
   function activarPestana(btn) {
@@ -263,7 +406,7 @@
   }
 
   vistaApp.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
+    if (appEnVivo || e.button !== 0) return;
     if (modoApp !== 'inspeccionar' && !e.altKey) return;
     const dlgCuerpo = e.target.closest('.app-dialogo-cuerpo');
     const slot = !dlgCuerpo && e.target.closest('[data-slot="pantalla"]');
@@ -282,6 +425,7 @@
   });
 
   vistaApp.addEventListener('click', (e) => {
+    if (appEnVivo) return;
     const enlace = e.target.closest('a[href], button[type="submit"]');
     if (enlace) e.preventDefault();
 
@@ -293,27 +437,20 @@
       }
     }
 
-    if (e.target === appDialogo || e.target.closest('[data-cerrar]')) {
-      cerrarDialogo();
-      return;
-    }
+    if (e.target === appDialogo || e.target.closest('[data-cerrar]')) { cerrarDialogo(); return; }
     const ir = e.target.closest('[data-ir]');
     if (ir) { irPantalla(ir.dataset.ir); return; }
-
     const dlg = e.target.closest('[data-dialogo]');
     if (dlg) { abrirDialogo(dlg.dataset.dialogo); return; }
-
     const tab = e.target.closest('[data-tab]');
     if (tab) { activarPestana(tab); return; }
-
     const est = e.target.closest('[data-estado]');
     if (est) { activarEstado(est); return; }
-
     const tog = e.target.closest('[data-toggle]');
     if (tog) { aplicarToggle(tog); }
   });
 
-  vistaApp.addEventListener('submit', (e) => { e.preventDefault(); });
+  vistaApp.addEventListener('submit', (e) => { if (!appEnVivo) e.preventDefault(); });
 
   /* ---------- paneo y zoom (Catálogo) ---------- */
   const vista = { x: 40, y: 40, z: 1 };
@@ -362,7 +499,6 @@
       lienzo.classList.add('arrastrando');
       return;
     }
-    // se selecciona en pointerdown porque los controles deshabilitados no emiten click
     const cuerpo = e.button === 0 && e.target.closest('.vcuerpo');
     if (cuerpo) {
       const vi = +cuerpo.dataset.vi, el = e.target;
@@ -382,9 +518,8 @@
   };
   lienzo.addEventListener('pointerup', soltar);
   lienzo.addEventListener('pointercancel', soltar);
-  lienzo.addEventListener('scroll', () => { lienzo.scrollTop = lienzo.scrollLeft = 0; }); // el foco no debe desplazar el visor
+  lienzo.addEventListener('scroll', () => { lienzo.scrollTop = lienzo.scrollLeft = 0; });
 
-  /* Los objetos son muestras: ni navegan, ni envían, ni reciben foco con el ratón. */
   for (const tipo of ['click', 'auxclick', 'dblclick', 'submit', 'mousedown', 'dragstart', 'keydown']) {
     mundo.addEventListener(tipo, (e) => {
       if (!e.target.closest('.vcuerpo') || (tipo === 'keydown' && e.key !== 'Enter')) return;
@@ -395,6 +530,7 @@
   document.addEventListener('keydown', (e) => {
     if ($('dlgCambios').open) return;
     if (e.key === 'Escape') {
+      if (vistaActual === 'app' && appEnVivo) { seleccionar({ tipo: 'vivo', rutaApp: rutaActualVivo() }); return; }
       if (vistaActual === 'app' && dialogoActivo) { cerrarDialogo(); return; }
       seleccionar(vistaActual === 'app' && pantallaActiva ? { tipo: 'pantalla', pantalla: pantallaActiva } : null);
     }
@@ -414,11 +550,15 @@
   }
   function marcar() {
     document.querySelectorAll('.me-sel').forEach((n) => n.classList.remove('me-sel'));
+    const d = docVivo();
+    if (d) d.querySelectorAll('.me-sel').forEach((n) => n.classList.remove('me-sel'));
     elementoSel()?.classList.add('me-sel');
     document.querySelectorAll('.tarjeta, .capas-obj').forEach((n) => {
-      const activo = esPantalla(sel)
-        ? (sel.dialogo ? n.dataset.dlg === sel.dialogo : n.dataset.pan === sel.pantalla)
-        : n.dataset.obj === sel?.obj;
+      const activo = esVivo(sel)
+        ? n.dataset.ruta === sel.rutaApp
+        : esPantalla(sel)
+          ? (sel.dialogo ? n.dataset.dlg === sel.dialogo : n.dataset.pan === sel.pantalla)
+          : n.dataset.obj === sel?.obj;
       n.classList.toggle(n.classList.contains('tarjeta') ? 'activa' : 'activo', Boolean(activo));
     });
   }
@@ -429,7 +569,7 @@
   }
 
   const pincel = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
-  function aHex(valor) { // cualquier color CSS (rgb, oklch...) a #rrggbb
+  function aHex(valor) {
     pincel.clearRect(0, 0, 1, 1);
     pincel.fillStyle = '#000';
     pincel.fillStyle = valor;
@@ -437,12 +577,14 @@
     return '#' + [...pincel.getImageData(0, 0, 1, 1).data].slice(0, 3).map((n) => n.toString(16).padStart(2, '0')).join('');
   }
   function calculado(el, prop) {
-    const cs = getComputedStyle(el);
+    const v = el.ownerDocument.defaultView || window;
+    const cs = v.getComputedStyle(el);
     return cs.getPropertyValue(prop) || (prop === 'border' ? cs.getPropertyValue('border-top') : '');
   }
 
   function repintarSeleccion() {
     if (!sel) return;
+    if (esVivo(sel)) { aplicarEdicionesVivas(); return; }
     if (esPantalla(sel)) {
       if (sel.dialogo) pintarDialogo();
       else pintarApp();
@@ -452,7 +594,7 @@
     }
   }
 
-  function editar(prop, valor) { // devuelve false si el valor no es CSS válido
+  function editar(prop, valor) {
     const el = elementoSel();
     valor = valor.trim();
     if (!el || (valor && !CSS.supports(prop, valor))) return false;
@@ -469,7 +611,8 @@
   function quitarEdicion(ed) {
     datos.ediciones.splice(datos.ediciones.indexOf(ed), 1);
     guardar();
-    if (esPantalla(ed)) {
+    if (esVivo(ed)) aplicarEdicionesVivas();
+    else if (esPantalla(ed)) {
       if (ed.dialogo) pintarDialogo(); else pintarApp();
     } else {
       const c = cuerpoDe(ed.obj, ed.vi);
@@ -493,6 +636,7 @@
 
   const lista = (pares) => h('dl', {}, pares.map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
   const donde = (x) => {
+    if (esVivo(x)) return [x.firma, nombreContexto(x)].filter(Boolean).join(' · ');
     if (esPantalla(x)) {
       const dlg = x.dialogo && mapaDialogos.get(x.dialogo)?.nombre;
       return [dlg ? `Diálogo ${dlg}` : null, x.firma, nombreContexto(x)].filter(Boolean).join(' · ');
@@ -506,7 +650,7 @@
     if (!sel) {
       inspector.replaceChildren(
         h('p', {}, vistaActual === 'app'
-          ? 'Navegue por los módulos haciendo clic. Cambie a "Inspeccionar" (o use Alt+clic) para editar estilos y comentar.'
+          ? 'Navegue por su aplicación real. Cambie a "Inspeccionar" (o use Alt+clic) para editar estilos y comentar.'
           : 'Seleccione un objeto en las capas o un elemento en el lienzo.'),
         vistaActual === 'catalogo' && h('p', {}, 'Arrastre el fondo (o espacio y arrastrar) para moverse; use la rueda para acercar.')
       );
@@ -514,7 +658,11 @@
     }
 
     let titulo, fichaDatos, coincideItem;
-    if (esPantalla(sel)) {
+    if (esVivo(sel)) {
+      titulo = `App en vivo · ${sel.rutaApp}`;
+      fichaDatos = [['Ruta', sel.rutaApp], ['Modo', 'Aplicación real']];
+      coincideItem = (x) => esVivo(x) && x.rutaApp === sel.rutaApp;
+    } else if (esPantalla(sel)) {
       const p = mapaPantallas.get(sel.pantalla);
       const d = sel.dialogo && mapaDialogos.get(sel.dialogo);
       if (!p) { inspector.replaceChildren(h('p', {}, 'Pantalla no disponible.')); return; }
@@ -535,7 +683,7 @@
         ['Apps', (o.apps || []).join(', ') || '—'],
         ...(sel.vi !== undefined ? [['Variante', nombreVariante(sel.obj, sel.vi)]] : [])
       ];
-      coincideItem = (x) => !esPantalla(x) && x.obj === sel.obj;
+      coincideItem = (x) => !esPantalla(x) && !esVivo(x) && x.obj === sel.obj;
     }
 
     const el = elementoSel();
@@ -546,8 +694,8 @@
       partes.push(h('h3', {}, `Elemento ${sel.firma}`),
         lista([['Fuente', calculado(el, 'font-family')], ['Medida', `${Math.round(r.width / escala)} × ${Math.round(r.height / escala)} px`]]),
         h('h3', {}, 'Estilos calculados (vaciar un campo quita la edición)'), ...PROPS.map((prop) => campo(el, prop)));
-    } else if (esPantalla(sel)) {
-      partes.push(h('p', {}, 'Active "Inspeccionar" (o mantenga Alt+clic) y pulse cualquier elemento de la pantalla para editarlo.'));
+    } else if (esPantalla(sel) || esVivo(sel)) {
+      partes.push(h('p', {}, 'Active "Inspeccionar" (o mantenga Alt+clic) y pulse cualquier elemento para editar estilos y comentarlo.'));
     }
 
     const ediciones = datos.ediciones.filter(coincideItem);
@@ -577,7 +725,16 @@
 
   /* ---------- capas ---------- */
   function construirCapas() {
-    if (vistaActual === 'app') {
+    if (vistaActual === 'app' && appEnVivo) {
+      const rutas = [...rutasVisitadas].sort();
+      $('capas').replaceChildren(
+        h('details', { open: true }, h('summary', {}, 'Rutas en vivo'),
+          rutas.map((r) => h('button', {
+            type: 'button', class: 'capas-obj', 'data-ruta': r, 'data-busca': plano(r),
+            onclick: () => { try { appFrame.contentWindow.location.href = r; } catch { appFrame.src = r; } }
+          }, h('b', {}, r), h('span', { class: 'cuenta', 'data-cuenta': `vivo:${r}` }))))
+      );
+    } else if (vistaActual === 'app') {
       const grupos = new Map();
       pantallas.forEach((p) => {
         const g = p.grupo || 'Pantallas';
@@ -625,14 +782,17 @@
     document.querySelectorAll('[data-cuenta]').forEach((n) => {
       const clave = n.dataset.cuenta;
       let c = 0;
-      if (clave.startsWith('pan:')) {
+      if (clave.startsWith('vivo:')) {
+        const r = clave.slice(5);
+        c = datos.comentarios.filter((x) => esVivo(x) && x.rutaApp === r).length;
+      } else if (clave.startsWith('pan:')) {
         const pid = clave.slice(4);
         c = datos.comentarios.filter((x) => esPantalla(x) && x.pantalla === pid && !x.dialogo).length;
       } else if (clave.startsWith('dlg:')) {
         const did = clave.slice(4);
         c = datos.comentarios.filter((x) => esPantalla(x) && x.dialogo === did).length;
       } else {
-        c = datos.comentarios.filter((x) => !esPantalla(x) && x.obj === clave).length;
+        c = datos.comentarios.filter((x) => !esPantalla(x) && !esVivo(x) && x.obj === clave).length;
       }
       n.textContent = c || '';
       n.hidden = !c;
@@ -643,6 +803,9 @@
   /* ---------- copiar cambios ---------- */
   function informe() {
     const linea = (x) => {
+      if (esVivo(x)) {
+        return `- App en vivo ${x.rutaApp} | estilo: ${nombreContexto(x)}${x.firma ? ` | elemento: ${x.firma} [${x.ruta}]` : ''}`;
+      }
       if (esPantalla(x)) {
         const p = mapaPantallas.get(x.pantalla);
         const d = x.dialogo && mapaDialogos.get(x.dialogo);
@@ -655,7 +818,7 @@
         + ` | estilo: ${nombreContexto(x)}${x.firma ? ` | elemento: ${x.firma} [${x.ruta}]` : ''}`
         + (orig ? ` | origen: ${orig}` : '');
     };
-    const claveOrden = (x) => esPantalla(x) ? `1:${x.pantalla}:${x.dialogo || ''}` : `0:${x.obj}`;
+    const claveOrden = (x) => esVivo(x) ? `2:${x.rutaApp}` : esPantalla(x) ? `1:${x.pantalla}:${x.dialogo || ''}` : `0:${x.obj}`;
     const orden = (a, b) => claveOrden(a).localeCompare(claveOrden(b));
     const ed = [...datos.ediciones].sort(orden).map((e) => `${linea(e)}\n  ${e.prop}: antes "${e.antes}" -> después "${e.despues}"`);
     const co = [...datos.comentarios].sort(orden).map((c) => `${linea(c)}\n  ${c.texto.replace(/\n/g, '\n  ')}`);
@@ -686,11 +849,21 @@
     $('ctrlApp').hidden = !enApp;
     $('btnVistaApp').classList.toggle('principal', enApp);
     $('btnVistaCatalogo').classList.toggle('principal', !enApp);
+    appMarco.hidden = appEnVivo;
+    appFrame.hidden = !appEnVivo;
+    $('btnRecargarApp').hidden = !appEnVivo;
+    $('rutaApp').hidden = !appEnVivo;
     guardar();
     construirCapas();
     if (enApp) {
-      pintarApp();
-      seleccionar(pantallaActiva ? { tipo: 'pantalla', pantalla: pantallaActiva } : null);
+      if (appEnVivo) {
+        if (!appFrame.getAttribute('src')) appFrame.src = '/';
+        pintarApp();
+        seleccionar({ tipo: 'vivo', rutaApp: rutaActualVivo() });
+      } else {
+        pintarApp();
+        seleccionar(pantallaActiva ? { tipo: 'pantalla', pantalla: pantallaActiva } : null);
+      }
     } else {
       seleccionar(null);
       ajustar();
@@ -703,6 +876,7 @@
     vistaApp.classList.toggle('inspeccionando', insp);
     $('btnModoNavegar').classList.toggle('principal', !insp);
     $('btnModoInspeccionar').classList.toggle('principal', insp);
+    if (appEnVivo) sincronizarEstilosVivo();
   }
 
   function cambiarDispositivo(ancho) {
@@ -731,6 +905,9 @@
   $('btnVistaCatalogo').addEventListener('click', () => cambiarVista('catalogo'));
   $('btnModoNavegar').addEventListener('click', () => cambiarModoApp('navegar'));
   $('btnModoInspeccionar').addEventListener('click', () => cambiarModoApp('inspeccionar'));
+  $('btnRecargarApp').addEventListener('click', () => {
+    try { appFrame.contentWindow.location.reload(); } catch { appFrame.src = appFrame.src || '/'; }
+  });
   $('selDispositivo').addEventListener('change', (e) => cambiarDispositivo(e.target.value));
   $('selEstilo').addEventListener('change', (e) => cambiarApariencia(e.target.value, tema()));
   $('btnTema').addEventListener('click', () => cambiarApariencia(estilo(), tema() === 'dark' ? 'light' : 'dark'));
@@ -746,4 +923,16 @@
   construir();
   cambiarModoApp('navegar');
   cambiarVista(vistaActual);
+
+  if (location.protocol.startsWith('http')) {
+    fetch('/__mapa_meta__')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((meta) => {
+        if (!meta || meta.modo !== 'vivo') return;
+        appEnVivo = true;
+        avisar(`Conectado a ${meta.url_app}`);
+        cambiarVista(datos.vista === 'catalogo' ? 'catalogo' : 'app');
+      })
+      .catch(() => {});
+  }
 })();
