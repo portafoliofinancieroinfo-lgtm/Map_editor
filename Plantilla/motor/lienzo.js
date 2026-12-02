@@ -10,7 +10,7 @@
   const COLORES_GRUPO = ['#C81E8C', '#2563EB', '#0F9D58', '#D97706', '#7C3AED', '#DC2626'];
   const $ = (id) => document.getElementById(id);
   const raiz = document.documentElement;
-  const lienzo = $('lienzo'), mundo = $('mundo'), inspector = $('inspector');
+  const lienzo = $('lienzo'), mundo = $('mundo');
   const vistaApp = $('vistaApp'), appContenedor = $('appContenedor');
   const appMarco = $('appMarco'), appFrame = $('appFrame'), appDialogo = $('appDialogo');
 
@@ -27,6 +27,8 @@
   const plano = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const avisar = (t) => { $('aviso').textContent = t; };
 
+  const inspector = h('div'), notas = h('div', { id: 'me-notas' }); // detalle de lo elegido y, debajo, lo guardado
+  $('inspector').append(inspector, notas);
   const vistaGrupos = h('section', { id: 'vistaGrupos', hidden: true, 'aria-label': 'Cosas compartidas entre apps' });
   lienzo.after(vistaGrupos);
 
@@ -1124,7 +1126,7 @@
 
   const lista = (pares) => h('dl', {}, pares.map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
   const donde = (x) => {
-    const elem = x.etiqueta ? `${x.etiqueta} (${x.firma})` : x.firma;
+    const elem = x.etiqueta || x.firma; // la cadena de clases solo va en "Copiar cambios"
     if (esGrupo(x)) return [x.grupoNombre || 'Grupo', nombreContexto(x)].filter(Boolean).join(' · ');
     if (esVivo(x)) return [etiquetaRuta(x.rutaApp), elem, nombreContexto(x)].filter(Boolean).join(' · ');
     if (esPantalla(x)) {
@@ -1136,44 +1138,16 @@
   const nota = (x, texto, etiqueta, alQuitar) => h('div', { class: 'nota' },
     h('button', { type: 'button', 'aria-label': etiqueta, title: etiqueta, onclick: alQuitar }, '×'), h('small', {}, donde(x)), texto);
 
-  function bloqueRenombrarRuta(rutaStr) {
-    const inp = h('input', {
-      type: 'text', value: nombreManualRuta(rutaStr),
-      placeholder: nombresAutoRutas[rutaStr] ? `Auto: ${nombresAutoRutas[rutaStr]}` : 'Ej. Inicio, Facturas de compra…',
-      'aria-label': 'Nombre legible de la ruta'
-    });
-    const aplicarNombre = () => {
-      const val = inp.value.trim();
-      if (val) datos.nombresRutas[rutaStr] = val;
-      else delete datos.nombresRutas[rutaStr];
-      guardar();
-      construirCapas();
-      inspeccionar();
-    };
-    inp.addEventListener('change', aplicarNombre);
-    return [
-      h('h3', {}, 'Nombre de la ruta'),
-      h('div', { class: 'me-fila-ctrl' }, inp, h('button', { type: 'button', onclick: aplicarNombre }, 'Guardar'))
-    ];
-  }
-
-  const pasos = () => [
-    h('h3', {}, 'Cómo pedir un cambio'),
-    h('ol', { class: 'me-pasos' },
-      h('li', {}, 'Clic derecho sobre lo que quiere cambiar, o arrastre un recuadro.'),
-      h('li', {}, 'En este panel cambie color o tamaño, o escriba un comentario.'),
-      h('li', {}, 'Pulse "Copiar cambios" y pegue el texto a quien edite el código.')),
-    h('p', {}, vistaActual === 'app'
-      ? 'Con el izquierdo usa la app y suelta la selección; el recuadro también puede empezar en el margen. Nada de esto modifica archivos.'
-      : 'Arrastre el fondo para moverse y use la rueda para acercar. Nada de esto modifica archivos.')
-  ];
+  /* panel derecho: arriba qué se está editando, debajo bloques separados */
+  const encabezado = (tipo, nombre, detalle) => h('header', { class: 'me-editando' },
+    h('small', {}, tipo), h('h2', {}, nombre), detalle && h('small', {}, detalle));
+  const bloque = (titulo, ...hijos) => h('section', { class: 'me-bloque' }, titulo && h('h3', {}, titulo), ...hijos);
 
   function inspeccionar() {
     if (!sel) {
-      inspector.replaceChildren(...(vistaActual === 'grupos'
-        ? [h('h2', {}, 'Grupos'), h('p', {}, 'Cada ficha muestra una pieza compartida completa y qué apps la usan. Filtre por app para ver solo lo que le llega.'),
-          h('p', {}, 'Para cambiarla o comentarla, ábrala en el catálogo.')]
-        : pasos()));
+      inspector.replaceChildren(vistaActual === 'grupos'
+        ? encabezado('Vista', 'Compartidos entre apps')
+        : encabezado('Nada elegido', 'Clic derecho sobre algo'));
       return;
     }
 
@@ -1195,57 +1169,58 @@
         inspeccionar();
       };
       caja.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) agregar(); });
+      const suyos = datos.comentarios.filter((c) => esGrupo(c) && c.grupoId === g.id);
+      const n = (g.items || []).length;
       const partes = [
-        h('h2', {}, h('span', { class: 'me-dot', style: `background:${g.color};margin-right:6px` }), g.nombre),
-        h('div', { class: 'me-fila-ctrl' }, inpNombre,
-          h('button', {
-            type: 'button',
-            onclick: () => {
-              const n = datos.comentarios.filter((c) => c.grupoId === g.id).length;
-              if (!confirm(`¿Borrar el grupo "${g.nombre}"${n ? ` y sus ${n} comentario(s)` : ''}?`)) return;
-              datos.grupos = datos.grupos.filter((x) => x.id !== g.id);
-              datos.comentarios = datos.comentarios.filter((c) => c.grupoId !== g.id);
-              if (grupoActivoId === g.id) grupoActivoId = datos.grupos[0]?.id || null;
-              guardar();
-              aplicarMarcasGrupos();
-              construirCapas();
-              seleccionar(null);
-            }
-          }, 'Borrar')),
-        h('h3', {}, 'Color del borde'),
-        h('div', { class: 'me-colores' }, COLORES_GRUPO.map((c) => h('button', {
-          type: 'button', class: 'me-color-btn' + (g.color === c ? ' activo' : ''), style: `background:${c}`,
-          'aria-label': `Color ${c}`, onclick: () => { g.color = c; guardar(); aplicarMarcasGrupos(); construirCapas(); inspeccionar(); }
-        }))),
-        h('h3', {}, `Elementos en el grupo (${(g.items || []).length})`),
-        (g.items || []).length
+        encabezado('Editando grupo', g.nombre, `${n} elemento(s)`),
+        bloque('Comentario',
+          suyos.map((c) => nota(c, c.texto, 'Borrar comentario', () => {
+            if (!confirm('¿Borrar este comentario?')) return;
+            datos.comentarios.splice(datos.comentarios.indexOf(c), 1);
+            guardar();
+            inspeccionar();
+          })),
+          caja, h('button', { type: 'button', class: 'principal', onclick: agregar }, 'Comentar grupo')),
+        bloque('Elementos', n
           ? h('div', { class: 'me-sel-lista' }, g.items.map((it) => h('div', { class: 'me-sel-item' },
             h('span', { title: descripcionItem(it) }, descripcionItem(it)),
             h('button', {
               type: 'button', title: 'Quitar del grupo', 'aria-label': 'Quitar del grupo',
               onclick: () => { g.items = g.items.filter((x) => !mismoElemento(x, it)); guardar(); aplicarMarcasGrupos(); construirCapas(); inspeccionar(); }
             }, '×'))))
-          : h('p', {}, 'Con Ctrl+clic derecho añada elementos a este grupo.'),
+          : h('p', {}, 'Sin elementos. Añada con Ctrl+clic derecho.')),
         muestra
-          ? [h('h3', {}, 'Editar estilos de todo el grupo'), ...PROPS.map((prop) => campo(muestra, prop, (p, v) => editarGrupo(g, p, v)))]
-          : (g.items || []).length ? h('p', {}, 'Abra la ruta o pantalla donde están estos elementos para editar sus estilos en bloque.') : null,
-        h('h3', {}, 'Comentarios del grupo'),
-        ...datos.comentarios.filter((c) => esGrupo(c) && c.grupoId === g.id).map((c) => nota(c, c.texto, 'Borrar comentario', () => {
-          if (!confirm('¿Borrar este comentario?')) return;
-          datos.comentarios.splice(datos.comentarios.indexOf(c), 1);
-          guardar();
-          inspeccionar();
-        })),
-        caja, h('button', { type: 'button', class: 'principal', onclick: agregar }, 'Comentar grupo')
+          ? bloque('Estilos de todo el grupo', PROPS.map((prop) => campo(muestra, prop, (p, v) => editarGrupo(g, p, v))))
+          : n ? bloque('Estilos de todo el grupo', h('p', {}, 'Abra la ruta o pantalla de estos elementos.')) : null,
+        bloque('Grupo',
+          h('div', { class: 'me-fila-ctrl' }, inpNombre,
+            h('button', {
+              type: 'button',
+              onclick: () => {
+                const total = datos.comentarios.filter((c) => c.grupoId === g.id).length;
+                if (!confirm(`¿Borrar el grupo "${g.nombre}"${total ? ` y sus ${total} comentario(s)` : ''}?`)) return;
+                datos.grupos = datos.grupos.filter((x) => x.id !== g.id);
+                datos.comentarios = datos.comentarios.filter((c) => c.grupoId !== g.id);
+                if (grupoActivoId === g.id) grupoActivoId = datos.grupos[0]?.id || null;
+                guardar();
+                aplicarMarcasGrupos();
+                construirCapas();
+                seleccionar(null);
+              }
+            }, 'Borrar')),
+          h('div', { class: 'me-colores' }, COLORES_GRUPO.map((c) => h('button', {
+            type: 'button', class: 'me-color-btn' + (g.color === c ? ' activo' : ''), style: `background:${c}`,
+            'aria-label': `Color ${c}`, onclick: () => { g.color = c; guardar(); aplicarMarcasGrupos(); construirCapas(); inspeccionar(); }
+          }))))
       ];
-      inspector.replaceChildren(...partes.flat().filter(Boolean));
+      inspector.replaceChildren(...partes.filter(Boolean));
       return;
     }
 
     let titulo, fichaDatos, coincideItem;
     if (esVivo(sel)) {
-      titulo = nombreRuta(sel.rutaApp) ? `${nombreRuta(sel.rutaApp)} (${sel.rutaApp})` : `App en vivo · ${sel.rutaApp}`;
-      fichaDatos = [['Ruta', sel.rutaApp], ['Nombre', nombreRuta(sel.rutaApp) || '—'], ['Modo', 'Aplicación real']];
+      titulo = nombreRuta(sel.rutaApp) || sel.rutaApp;
+      fichaDatos = [['Ruta', sel.rutaApp]];
       coincideItem = (x) => esVivo(x) && x.rutaApp === sel.rutaApp;
     } else if (esPantalla(sel)) {
       const p = mapaPantallas.get(sel.pantalla);
@@ -1273,36 +1248,7 @@
 
     const el = elementoSel();
     const escala = vistaActual === 'catalogo' ? vista.z : 1;
-    const partes = [h('h2', {}, titulo), lista(fichaDatos)];
-    if (esVivo(sel)) partes.push(...bloqueRenombrarRuta(sel.rutaApp));
-    if (el) {
-      const r = el.getBoundingClientRect();
-      const grupoActual = grupoDeElemento(sel);
-      const selGrupo = h('select', { 'aria-label': 'Grupo de color' },
-        h('option', { value: '' }, 'Sin grupo'),
-        ...datos.grupos.map((g) => h('option', { value: g.id, selected: grupoActual?.id === g.id }, g.nombre)));
-      selGrupo.addEventListener('change', () => { asignarAGrupo(sel, selGrupo.value || null); inspeccionar(); });
-      partes.push(
-        h('h3', {}, sel.etiqueta ? `${sel.etiqueta} (${sel.firma})` : `Elemento ${sel.firma}`),
-        lista([['Fuente', calculado(el, 'font-family')], ['Medida', `${Math.round(r.width / escala)} × ${Math.round(r.height / escala)} px`]]),
-        h('div', { class: 'me-fila-ctrl' }, selGrupo,
-          h('button', {
-            type: 'button',
-            onclick: () => { const g = crearGrupo(); asignarAGrupo(sel, g.id); seleccionar({ tipo: 'grupo', grupoId: g.id }); }
-          }, '+ Nuevo grupo')),
-        h('h3', {}, 'Estilos calculados (vaciar un campo quita la edición)'), ...PROPS.map((prop) => campo(el, prop)),
-        ...bloqueInspeccion(el)
-      );
-    } else if (esPantalla(sel) || esVivo(sel)) {
-      partes.push(...pasos());
-    }
-
-    const ediciones = datos.ediciones.filter(coincideItem);
-    if (ediciones.length) {
-      partes.push(h('h3', {}, 'Ediciones'),
-        ...ediciones.map((e) => nota(e, `${e.prop}: ${e.antes} -> ${e.despues}`, 'Quitar edición', () => quitarEdicion(e))));
-    }
-    const caja = h('textarea', { rows: 3, 'aria-label': 'Nuevo comentario', placeholder: 'Escriba un comentario sobre este diseño' });
+    const caja = h('textarea', { rows: 3, 'aria-label': 'Nuevo comentario', placeholder: 'Escriba un comentario' });
     const agregar = () => {
       const texto = caja.value.trim();
       if (!texto) return;
@@ -1311,15 +1257,44 @@
       inspeccionar();
     };
     caja.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) agregar(); });
-    partes.push(h('h3', {}, 'Comentarios'),
-      ...datos.comentarios.filter(coincideItem).map((c) => nota(c, c.texto, 'Borrar comentario', () => {
-        if (!confirm('¿Borrar este comentario?')) return;
-        datos.comentarios.splice(datos.comentarios.indexOf(c), 1);
-        guardar();
-        inspeccionar();
-      })),
-      caja, h('button', { type: 'button', class: 'principal', onclick: agregar }, 'Comentar'));
-    inspector.replaceChildren(...partes);
+    const ediciones = datos.ediciones.filter(coincideItem);
+    const partes = [
+      el ? encabezado('Editando elemento', sel.etiqueta || sel.firma, titulo)
+        : encabezado(esVivo(sel) || esPantalla(sel) ? 'Pantalla actual' : 'Editando objeto', titulo,
+          esVivo(sel) || esPantalla(sel) ? 'Clic derecho sobre algo para editarlo' : null),
+      bloque('Comentario',
+        datos.comentarios.filter(coincideItem).map((c) => nota(c, c.texto, 'Borrar comentario', () => {
+          if (!confirm('¿Borrar este comentario?')) return;
+          datos.comentarios.splice(datos.comentarios.indexOf(c), 1);
+          guardar();
+          inspeccionar();
+        })),
+        caja, h('button', { type: 'button', class: 'principal', onclick: agregar }, 'Comentar')),
+      el ? bloque('Estilos', PROPS.map((prop) => campo(el, prop))) : null,
+      ediciones.length ? bloque('Cambios hechos',
+        ediciones.map((e) => nota(e, `${e.prop}: ${e.antes} -> ${e.despues}`, 'Quitar edición', () => quitarEdicion(e)))) : null
+    ];
+    if (el) {
+      const r = el.getBoundingClientRect();
+      const grupoActual = grupoDeElemento(sel);
+      const selGrupo = h('select', { 'aria-label': 'Grupo de color' },
+        h('option', { value: '' }, 'Sin grupo'),
+        ...datos.grupos.map((g) => h('option', { value: g.id, selected: grupoActual?.id === g.id }, g.nombre)));
+      selGrupo.addEventListener('change', () => { asignarAGrupo(sel, selGrupo.value || null); inspeccionar(); });
+      const inspeccion = bloqueInspeccion(el);
+      const detalles = h('details', { class: 'me-bloque' }, h('summary', {}, 'Detalles y accesibilidad'),
+        lista([['Fuente', calculado(el, 'font-family')], ['Medida', `${Math.round(r.width / escala)} × ${Math.round(r.height / escala)} px`]]),
+        inspeccion);
+      detalles.open = Boolean(detalles.querySelector('.me-falla')); // un fallo de accesibilidad no se esconde
+      partes.push(bloque('Grupo', h('div', { class: 'me-fila-ctrl' }, selGrupo,
+        h('button', {
+          type: 'button',
+          onclick: () => { const g = crearGrupo(); asignarAGrupo(sel, g.id); seleccionar({ tipo: 'grupo', grupoId: g.id }); }
+        }, '+ Nuevo grupo'))), detalles);
+    } else if (!esVivo(sel)) {
+      partes.push(bloque('Datos', lista(fichaDatos)));
+    }
+    inspector.replaceChildren(...partes.filter(Boolean));
   }
 
   /* ---------- comentarios: lista y marcadores ---------- */
@@ -1357,7 +1332,7 @@
     capaMarcas.replaceChildren(...marcas.map((m) => m.boton));
     const seccion = $('me-comentarios');
     if (seccion) {
-      seccion.replaceChildren(h('summary', {}, `Comentarios (${datos.comentarios.length})`), ...filas);
+      seccion.replaceChildren(h('summary', {}, `Todos los comentarios (${datos.comentarios.length})`), ...filas);
       filtrarCapas($('buscar').value);
     }
   }
@@ -1481,15 +1456,8 @@
 
   /* ---------- capas ---------- */
   function seccionGrupos() {
-    const inpNuevo = h('input', { type: 'text', placeholder: 'Nuevo grupo…', 'aria-label': 'Nombre del nuevo grupo' });
-    const crear = () => {
-      const g = crearGrupo(inpNuevo.value);
-      inpNuevo.value = '';
-      seleccionar({ tipo: 'grupo', grupoId: g.id });
-    };
-    inpNuevo.addEventListener('keydown', (e) => { if (e.key === 'Enter') crear(); });
-    return h('details', { open: true }, h('summary', {}, `Grupos (${datos.grupos.length})`),
-      h('div', { class: 'me-grupo-nuevo' }, inpNuevo, h('button', { type: 'button', onclick: crear }, '+')),
+    if (!datos.grupos.length) return null;
+    return h('details', { class: 'me-bloque', open: true }, h('summary', {}, `Grupos (${datos.grupos.length})`),
       datos.grupos.map((g) => h('button', {
         type: 'button', class: 'capas-obj' + (g.id === grupoActivoId ? ' activo' : ''),
         'data-grupo': g.id, 'data-busca': plano(g.nombre),
@@ -1501,9 +1469,10 @@
   }
 
   function construirCapas() {
-    const bloques = [vistaActual === 'grupos' ? capasGrupos() : seccionGrupos(), h('details', { id: 'me-comentarios', open: true })];
+    const bloques = [];
+    notas.replaceChildren(...[h('details', { id: 'me-comentarios', class: 'me-bloque', open: true }), seccionGrupos()].filter(Boolean));
     if (vistaActual === 'grupos') {
-      // la lista de compartidos ya va arriba
+      bloques.push(capasGrupos());
     } else if (vistaActual === 'app' && appEnVivo) {
       const rutas = [...rutasVisitadas].sort();
       bloques.push(h('details', { open: true }, h('summary', {}, 'Rutas en vivo'),

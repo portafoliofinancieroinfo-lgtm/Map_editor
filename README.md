@@ -66,7 +66,7 @@ Las ediciones y comentarios se guardan en el `localStorage` del navegador, con l
 
 ### Inspección, accesibilidad, comentarios y atajos
 
-Al seleccionar un elemento, el inspector muestra su relleno, margen y separación, qué variables CSS coinciden con su color, fondo y borde, y un botón **Copiar CSS**. También calcula el contraste WCAG AA del texto (no es posible sobre imágenes o degradados) y avisa si un control no tiene nombre accesible. Cada elemento comentado lleva un marcador numerado (solo los del estilo y tema activos); la lista **Comentarios** de la izquierda los muestra todos y, al pulsar uno, cambia a su estilo y tema y navega hasta él. Atajos: `C` comentar, `?` ayuda, `Ctrl+clic derecho` para añadir al grupo; no actúan mientras escribe en un campo.
+Al seleccionar un elemento, el inspector muestra su relleno, margen y separación, qué variables CSS coinciden con su color, fondo y borde, y un botón **Copiar CSS**. También calcula el contraste WCAG AA del texto (no es posible sobre imágenes o degradados) y avisa si un control no tiene nombre accesible. Cada elemento comentado lleva un marcador numerado (solo los del estilo y tema activos); la lista **Todos los comentarios**, abajo a la derecha, los muestra todos y, al pulsar uno, cambia a su estilo y tema y navega hasta él. Atajos: `C` comentar, `?` ayuda, `Ctrl+clic derecho` para añadir al grupo; no actúan mientras escribe en un campo.
 
 Arrastra con el botón derecho (o con el izquierdo desde el margen que rodea la app): el recuadro agrupa los elementos que queden enteros dentro.
 

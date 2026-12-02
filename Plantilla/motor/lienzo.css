@@ -33,7 +33,13 @@ body {
 [hidden] { display: none !important; }
 
 .inspector h2 { font-size: 14px; margin: 0 0 6px; }
-.inspector h3 { font-size: 12px; margin: 16px 0 6px; color: var(--me-texto-2); overflow-wrap: anywhere; }
+.inspector h3 { font-size: 12px; margin: 0 0 6px; color: var(--me-texto-2); overflow-wrap: anywhere; }
+.me-editando { border: 2px solid var(--me-acento); border-radius: 8px; padding: 8px 10px; background: var(--me-acento-suave); color: var(--me-acento-texto); overflow-wrap: anywhere; }
+.inspector .me-editando h2 { margin: 2px 0; font-size: 15px; }
+.me-editando small { display: block; }
+.me-bloque { border-top: 1px solid var(--me-borde-control); margin-top: 14px; padding-top: 10px; }
+.me-bloque > summary { cursor: pointer; font-weight: 600; padding-bottom: 6px; }
+#me-notas .me-com { border: 1px solid var(--me-borde); border-radius: 6px; padding: 6px 8px; margin-bottom: 6px; }
 .inspector dl { display: grid; grid-template-columns: 70px 1fr; gap: 3px 8px; margin: 0; }
 .inspector dt { color: var(--me-texto-2); }
 .inspector dd { margin: 0; overflow-wrap: anywhere; }
@@ -51,7 +57,6 @@ body {
 #lienzo.espacio * { cursor: grab !important; }
 #mundo { position: absolute; top: 0; left: 0; display: flex; align-items: flex-start; gap: 80px; width: max-content; transform-origin: 0 0; }
 .vacio { padding: 40px; width: 420px; }
-.me-pasos { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
 .frame { border: 1px dashed var(--me-borde-fuerte); border-radius: 12px; padding: 24px; }
 .frame > h2 { margin: 0 0 16px; font-size: 22px; }
 .rejilla { display: grid; grid-template-columns: repeat(2, 480px); gap: 28px; align-items: start; }
