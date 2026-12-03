@@ -5,9 +5,11 @@ Desde el repositorio:  python Plantilla/motor/mapa.py instalar RUTA_PROYECTO [--
 Ya instalado:          python Map_editor/motor/mapa.py [actualizar|validar|cambios|revisado|indice|abrir]
 """
 import argparse
+import contextlib
 import fnmatch
 import hashlib
 import html
+import io
 import json
 import os
 import posixpath
@@ -15,10 +17,11 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import webbrowser
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import unquote, quote
 
 MOTOR_DIR = Path(__file__).resolve().parent
 AQUI = MOTOR_DIR.parent
@@ -792,6 +795,102 @@ def esquemas_go(raiz, back):
     return sorted(salida)
 
 
+def _back_de_app(raiz, app_id):
+    """Carpeta ancestra más profunda con go.mod para una app dada, o None."""
+    partes = app_id.split("/")
+    return next((d for d in ("/".join(partes[:i]) for i in range(len(partes), 0, -1))
+                 if (raiz / d / "go.mod").is_file()), None)
+
+
+def _cargar_reparto(mapa):
+    """Carga configuración, raíz, archivos de interfaz y reparto de apps/elementos compartidos."""
+    config = leer_config(mapa)
+    raiz = (mapa / config["raiz"]).resolve()
+    archivos = archivos_interfaz(mapa, config)
+    reparto = compartidos(mapa, config, archivos)
+    reparto.pop("_deps", None)
+    return config, raiz, archivos, reparto
+
+
+def _sin_comentarios_css(texto):
+    """Elimina comentarios /* ... */ conservando los saltos de línea para mantener números de línea."""
+    return re.sub(r"/\*.*?\*/", lambda m: "\n" * m[0].count("\n"), texto, flags=re.S)
+
+
+def _selectores_css(texto):
+    """Genera (linea, selector, en_media_print) de reglas CSS válidas, saltando @keyframes y @font-face."""
+    limpio = _sin_comentarios_css(texto)
+    n = len(limpio)
+    i, linea = 0, 1
+    pila = []  # lista de etiquetas: "print", "ignorar", "regla", "bloque"
+    buf, inicio_linea = [], 1
+
+    while i < n:
+        c = limpio[i]
+        if c in ("'", '"'):
+            q = c
+            buf.append(c)
+            i += 1
+            while i < n:
+                ch = limpio[i]
+                buf.append(ch)
+                if ch == "\n":
+                    linea += 1
+                if ch == "\\" and i + 1 < n:
+                    i += 1
+                    buf.append(limpio[i])
+                elif ch == q:
+                    i += 1
+                    break
+                i += 1
+            continue
+        if c == "\n":
+            linea += 1
+            if buf:
+                buf.append(c)
+            i += 1
+            continue
+        if c == ";":
+            buf, inicio_linea = [], linea
+            i += 1
+            continue
+        if c == "{":
+            cab = " ".join("".join(buf).split())
+            buf = []
+            en_regla = pila and pila[-1] in ("regla", "ignorar")
+            en_ignorar = "ignorar" in pila
+            if en_ignorar or en_regla:
+                pila.append("bloque")
+            elif cab.startswith("@"):
+                bajo = cab.lower()
+                if re.match(r"^@(?:-webkit-)?keyframes\b|^@font-face\b", bajo):
+                    pila.append("ignorar")
+                elif re.match(r"^@media\b.*\bprint\b", bajo):
+                    pila.append("print")
+                else:
+                    pila.append("at")
+            else:
+                if cab:
+                    yield inicio_linea, cab, "print" in pila
+                pila.append("regla")
+            inicio_linea = linea
+            i += 1
+            continue
+        if c == "}":
+            if pila:
+                pila.pop()
+            buf, inicio_linea = [], linea
+            i += 1
+            continue
+        if not buf and c.isspace():
+            i += 1
+            continue
+        if not buf:
+            inicio_linea = linea
+        buf.append(c)
+        i += 1
+
+
 def relaciones(mapa, config, reparto, deps):
     """Datos de motor/relaciones.js: qué usa cada archivo del front, a qué rutas del back llama y dónde están."""
     raiz = (mapa / config["raiz"]).resolve()
@@ -814,9 +913,7 @@ def relaciones(mapa, config, reparto, deps):
             slots.setdefault(s, rel)
     backs, salida_apps = {}, []
     for app in apps:
-        partes = app["id"].split("/")
-        back = next((d for d in ("/".join(partes[:i]) for i in range(len(partes), 0, -1))
-                     if (raiz / d / "go.mod").is_file()), None)
+        back = _back_de_app(raiz, app["id"])
         if back and back not in backs:
             backs[back] = rutas_go(raiz, back)
         salida_apps.append({"id": app["id"], "nombre": app["nombre"], "back": back})
@@ -1126,6 +1223,333 @@ def indice(mapa, filtro=None):
     return 0
 
 
+_TAGS_GLOBALES_CSS = re.compile(r"^(button|input|select|textarea|label|h[1-6]|table|ul|ol)(?=[\s:,>+~]|$)")
+
+
+def paridad(mapa):
+    """Compara Tailwind/CSS base, fuentes y componentes compartidos entre apps del proyecto."""
+    _, raiz, archivos, reparto = _cargar_reparto(mapa)
+    apps = reparto["apps"]
+    elementos = reparto["elementos"]
+
+    print("PARIDAD ENTRE APPS (%d):" % len(apps))
+    for app in apps:
+        print("  - %s (%s)" % (app["nombre"], app["id"]))
+
+    print("\nTAILWIND Y CSS:")
+    fuentes_por_app = {}
+    for app in apps:
+        aid = app["id"]
+        prefijo = aid + "/"
+        css_app = [rel for rel in sorted(archivos) if rel.startswith(prefijo) and rel.lower().endswith(".css")]
+        modos_tw = set()
+        reverts = []
+        globales = []
+        fuentes = set()
+
+        for rel in css_app:
+            txt = leer_codigo(archivos[rel])
+            limpio = _sin_comentarios_css(txt)
+            if re.search(r'@import\s+["\']tailwindcss["\']', limpio):
+                modos_tw.add("completo (preflight)")
+            elif re.search(r'@import\s+["\']tailwindcss/', limpio):
+                modos_tw.add("sin preflight")
+            for num, linea in enumerate(limpio.splitlines(), 1):
+                if "revert-layer" in linea:
+                    reverts.append("%s:%d" % (rel, num))
+            for num, cab, en_print in _selectores_css(txt):
+                if en_print:
+                    continue
+                for parte in cab.split(","):
+                    sel = parte.strip()
+                    if "[data-slot" in sel:
+                        continue
+                    if _TAGS_GLOBALES_CSS.match(sel):
+                        globales.append("%s:%d (%s)" % (rel, num, sel))
+            for fam in re.findall(r"@font-face\b[^}]*font-family\s*:\s*[\"']?([^;\"'}\n]+)", limpio, re.I):
+                fuentes.add(fam.strip())
+
+        for rel in sorted(archivos):
+            if rel.startswith(prefijo):
+                txt = leer_codigo(archivos[rel])
+                for fam in re.findall(r"family=([^&\"'\s]+)", txt):
+                    fuentes.add(unquote(fam.split(":")[0]).replace("+", " ").strip())
+                for pkg in re.findall(r"@fontsource/([\w-]+)", txt):
+                    fuentes.add(pkg.strip())
+        idx_html = raiz / aid / "index.html"
+        if idx_html.is_file():
+            txt_idx = leer_codigo(idx_html)
+            for fam in re.findall(r"family=([^&\"'\s]+)", txt_idx):
+                fuentes.add(unquote(fam.split(":")[0]).replace("+", " ").strip())
+
+        fuentes_por_app[app["nombre"]] = sorted(fuentes)
+        tw_txt = ", ".join(sorted(modos_tw)) if modos_tw else "sin tailwind"
+        print("  [%s] tailwind: %s | revert-layer: %d | selectores globales: %d"
+              % (app["nombre"], tw_txt, len(reverts), len(globales)))
+        for r in reverts[:10]:
+            print("    revert-layer: %s" % r)
+        for g in globales[:15]:
+            print("    global: %s" % g)
+        if len(globales) > 15:
+            print("    ... (+%d selectores globales más)" % (len(globales) - 15))
+
+    print("\nFUENTES:")
+    conjuntos_f = {tuple(v) for v in fuentes_por_app.values()}
+    for nombre, fams in fuentes_por_app.items():
+        print("  [%s] %s" % (nombre, ", ".join(fams) if fams else "(ninguna en index.html/CSS)"))
+    if len(apps) > 1 and len(conjuntos_f) > 1:
+        print("  AVISO: las apps no cargan las mismas fuentes.")
+
+    asimetricos = [e for e in elementos if 1 <= len(e.get("usos") or {}) < len(apps)]
+    print("\nCOMPARTIDOS ASIMETRICOS (%d):" % len(asimetricos))
+    nombres_apps = {a["id"]: a["nombre"] for a in apps}
+    for elem in asimetricos:
+        usados_ids = set(elem["usos"].keys())
+        si = [nombres_apps.get(a["id"], a["id"]) for a in apps if a["id"] in usados_ids]
+        no = [nombres_apps.get(a["id"], a["id"]) for a in apps if a["id"] not in usados_ids]
+        print("  %s -> usa: [%s] | falta en: [%s]" % (elem["origen"], ", ".join(si), ", ".join(no)))
+    return 0
+
+
+_NOMBRES_COMP_GENERICOS = {"App", "Page", "Index", "Layout", "Panel", "Hoja", "Importar", "Demo", "Root", "Route"}
+_JSX_TAG = re.compile(r"(?:^|[\s({\[?:,>])<([A-Za-z][A-Za-z0-9._]*)([^<>]{0,300})")
+_JSX_CLASS = re.compile(r'\bclass(?:Name)?\s*=\s*"([^"]+)"')
+
+
+def _shingles_jsx(texto):
+    """Lista de tokens JSX normalizados (tag o tag:c1.c2) y sus 3-gramas."""
+    limpio = re.sub(r"//[^\n]*|/\*.*?\*/", "", texto, flags=re.S)
+    tokens = []
+    for m in _JSX_TAG.finditer(limpio):
+        tag, attrs = m[1], m[2]
+        cm = _JSX_CLASS.search(attrs)
+        if cm:
+            clases = [c for c in cm[1].split() if not c.startswith("{")][:3]
+            tokens.append("%s:%s" % (tag, ".".join(sorted(clases))) if clases else tag)
+        else:
+            tokens.append(tag)
+    if len(tokens) < 15:
+        return len(tokens), set()
+    return len(tokens), {tuple(tokens[i:i + 3]) for i in range(len(tokens) - 2)}
+
+
+def duplicados(mapa):
+    """Detecta componentes con el mismo nombre exportado o estructura JSX repetida entre apps."""
+    _, _, archivos, reparto = _cargar_reparto(mapa)
+    apps = reparto["apps"]
+    nombres_apps = {a["id"]: a["nombre"] for a in apps}
+
+    por_nombre = {}
+    shingles_app = []
+    for app in apps:
+        prefijo = app["id"] + "/"
+        for rel in sorted(archivos):
+            if not rel.startswith(prefijo) or not rel.lower().endswith((".tsx", ".jsx")):
+                continue
+            txt = leer_codigo(archivos[rel])
+            for fn in re.findall(r"\bexport\s+(?:default\s+)?function\s+([A-Z]\w*)", txt):
+                if fn not in _NOMBRES_COMP_GENERICOS:
+                    por_nombre.setdefault(fn, {}).setdefault(app["id"], []).append(rel)
+            cnt, sh = _shingles_jsx(txt)
+            if sh:
+                shingles_app.append((app["id"], rel, cnt, sh))
+
+    rep_nombre = {n: mapa_a for n, mapa_a in sorted(por_nombre.items()) if len(mapa_a) >= 2}
+    print("DUPLICADOS POR NOMBRE (%d):" % len(rep_nombre))
+    for fn, por_a in rep_nombre.items():
+        detalle = " | ".join("%s: %s" % (nombres_apps.get(a, a), ", ".join(r)) for a, r in sorted(por_a.items()))
+        print("  %s -> %s" % (fn, detalle))
+
+    pares = []
+    for i in range(len(shingles_app)):
+        app_a, rel_a, _, sh_a = shingles_app[i]
+        for j in range(i + 1, len(shingles_app)):
+            app_b, rel_b, _, sh_b = shingles_app[j]
+            if app_a == app_b:
+                continue
+            union = len(sh_a | sh_b)
+            sim = len(sh_a & sh_b) / union if union else 0.0
+            if sim >= 0.50:
+                pares.append((sim, rel_a, rel_b))
+    pares.sort(reverse=True)
+    print("\nSIMILITUD ESTRUCTURAL JSX >= 50%% (%d):" % len(pares))
+    for sim, rel_a, rel_b in pares:
+        print("  %s <-> %s (%.0f%%)" % (rel_a, rel_b, sim * 100))
+    return 0
+
+
+def css_muerto(mapa):
+    """Lista clases e IDs definidos en CSS de cada app que no aparecen en su código ni compartidos."""
+    config, raiz, archivos, reparto = _cargar_reparto(mapa)
+    apps = reparto["apps"]
+    elem_dirs = sorted({posixpath.dirname(e["origen"]) for e in reparto["elementos"]})
+    # carpetas raíz compartidas (ej. Apps/Sanjo_front)
+    comp_raices = []
+    for d in elem_dirs:
+        if not any(d == a["id"] or d.startswith(a["id"] + "/") for a in apps):
+            if not any(d == prev or d.startswith(prev + "/") for prev in comp_raices):
+                comp_raices.append(d)
+
+    todos_cod = []
+    for rel, ruta in recorrer(mapa, config):
+        if ruta.suffix.lower() in (".tsx", ".jsx", ".ts", ".js", ".html"):
+            todos_cod.append((rel, ruta))
+
+    for app in apps:
+        aid = app["id"]
+        prefijo = aid + "/"
+        corpus_partes = []
+        for rel, ruta in todos_cod:
+            if rel.startswith(prefijo) or any(rel == c or rel.startswith(c + "/") for c in comp_raices):
+                corpus_partes.append(leer_codigo(ruta))
+        corpus = "\n".join(corpus_partes)
+        tokens = set(re.findall(r"(?<![\w-])([A-Za-z_][\w-]*)(?![\w-])", corpus))
+
+        print("CSS MUERTO [%s]:" % app["nombre"])
+        total_app = 0
+        for rel in sorted(archivos):
+            if not rel.startswith(prefijo) or not rel.lower().endswith(".css"):
+                continue
+            base = posixpath.basename(rel).lower()
+            if base in ("tokens.css", "rejilla.css"):
+                continue
+            vistos = {}
+            txt = leer_codigo(archivos[rel])
+            for num, cab, _ in _selectores_css(txt):
+                cab_sin_ps = re.sub(r"::?(?:where|is|has|not)\(", " ", cab)
+                for m in re.finditer(r"([.#])([A-Za-z_][\w-]*)", cab_sin_ps):
+                    pref, nombre = m[1], m[2]
+                    if pref == "#" and re.fullmatch(r"[0-9a-fA-F]{3,8}", nombre):
+                        continue
+                    clave_s = pref + nombre
+                    if nombre not in tokens and clave_s not in vistos:
+                        vistos[clave_s] = num
+            muertos = sorted(vistos.items(), key=lambda kv: (kv[1], kv[0]))
+            total_app += len(muertos)
+            print("  %s (%d sin uso):" % (rel, len(muertos)))
+            for sel, num in muertos[:60]:
+                print("    L%d: %s" % (num, sel))
+            if len(muertos) > 60:
+                print("    ... (+%d más)" % (len(muertos) - 60))
+        if total_app == 0:
+            print("  (sin selectores muertos)")
+    return 0
+
+
+_TAGS_NATIVOS = {"button", "input", "label", "textarea", "select", "dialog", "table", "form", "a"}
+
+
+def usos(mapa, componente):
+    """Muestra qué apps importan un componente compartido y cuántas veces usan el tag HTML crudo."""
+    _, _, archivos, reparto = _cargar_reparto(mapa)
+    apps = reparto["apps"]
+    nombres_apps = {a["id"]: a["nombre"] for a in apps}
+    q = componente.strip().lower()
+    coinciden = [e for e in reparto["elementos"] if q in e["origen"].lower() or q in e["nombre"].lower()]
+
+    print("COMPONENTES COMPARTIDOS QUE COINCIDEN CON '%s' (%d):" % (componente, len(coinciden)))
+    for elem in coinciden:
+        print("  %s" % elem["origen"])
+        for app in apps:
+            aid = app["id"]
+            uso = elem["usos"].get(aid)
+            if not uso:
+                print("    [%s] (sin uso)" % app["nombre"])
+                continue
+            partes = []
+            if uso.get("directo"):
+                partes.append("directo: %s" % ", ".join(uso["directo"]))
+            if uso.get("via"):
+                partes.append("via: %s" % ", ".join(uso["via"]))
+            print("    [%s] %s" % (app["nombre"], " | ".join(partes)))
+
+    if q in _TAGS_NATIVOS:
+        patron = re.compile(r"<%s(?:\s|>|/)" % re.escape(q))
+        print("\nUSO CRUDO <%s> EN JSX:" % q)
+        for app in apps:
+            aid = app["id"]
+            prefijo = aid + "/"
+            hits = []
+            total = 0
+            for rel in sorted(archivos):
+                if rel.startswith(prefijo) and rel.lower().endswith((".tsx", ".jsx")):
+                    sin_com = re.sub(r"//[^\n]*|/\*.*?\*/", "", leer_codigo(archivos[rel]), flags=re.S)
+                    c = len(patron.findall(sin_com))
+                    if c:
+                        total += c
+                        hits.append("%s (%d)" % (rel, c))
+            print("  [%s] %d ocurrencia(s) en %d archivo(s)" % (nombres_apps.get(aid, aid), total, len(hits)))
+            for h in hits:
+                print("    %s" % h)
+    return 0
+
+
+def verificar(mapa):
+    """Ejecuta builds de front, tests de backend Go, actualizar y validar con resumen de estado."""
+    _, raiz, _, reparto = _cargar_reparto(mapa)
+    apps = reparto["apps"]
+    backs = sorted({b for b in (_back_de_app(raiz, a["id"]) for a in apps) if b})
+    fallos = 0
+
+    def correr(etiqueta, cmd, cwd):
+        nonlocal fallos
+        t0 = time.monotonic()
+        hecho = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", shell=(os.name == "nt" and cmd[0] == "npm"))
+        dt = time.monotonic() - t0
+        if hecho.returncode == 0:
+            print("[OK] %s (%.1fs)" % (etiqueta, dt))
+        else:
+            fallos += 1
+            print("[FALLO] %s (%.1fs)" % (etiqueta, dt))
+            salida = (hecho.stdout + "\n" + hecho.stderr).strip().splitlines()
+            for linea in salida[-15:]:
+                print("  " + linea)
+
+    npm = shutil.which("npm")
+    for app in apps:
+        carpeta = raiz / app["id"]
+        pkg = carpeta / "package.json"
+        if not pkg.is_file() or not (carpeta / "node_modules").is_dir():
+            print("[OMITIDO] build %s (falta package.json o node_modules)" % app["nombre"])
+            continue
+        scripts = leer_json_laxo(pkg).get("scripts") or {}
+        if "build" not in scripts or not npm:
+            print("[OMITIDO] build %s (sin script build o npm)" % app["nombre"])
+            continue
+        correr("build %s" % app["nombre"], ["npm" if os.name == "nt" else npm, "run", "build"], carpeta)
+
+    go_bin = shutil.which("go")
+    for back in backs:
+        if not go_bin:
+            print("[OMITIDO] go test %s (falta go)" % back)
+            continue
+        correr("go test %s" % back, [go_bin, "test", "./..."], raiz / back)
+
+    for nombre, fn in (("actualizar", actualizar), ("validar", validar)):
+        t0 = time.monotonic()
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                rc = fn(mapa)
+        except Exception as e:
+            fallos += 1
+            print("[FALLO] %s (%.1fs): %s" % (nombre, time.monotonic() - t0, e))
+            continue
+        dt = time.monotonic() - t0
+        lineas = [l.strip() for l in buf.getvalue().splitlines() if l.strip()]
+        resumen = lineas[-1] if lineas else "ok"
+        if rc == 0:
+            print("[OK] %s (%.1fs): %s" % (nombre, dt, resumen))
+        else:
+            fallos += 1
+            print("[FALLO] %s (%.1fs): %s" % (nombre, dt, resumen))
+            for l in lineas[-15:]:
+                print("  " + l)
+
+    return 1 if fallos else 0
+
+
 def abrir(mapa):
     leer_config(mapa)
     webbrowser.open((mapa / "motor" / "index.html").as_uri())
@@ -1183,17 +1607,23 @@ def main(argv=None):
     p.add_argument("ruta")
     p.add_argument("--carpeta", default="Map_editor")
     comandos = {"actualizar": actualizar, "validar": validar, "cambios": cambios,
-                "revisado": revisado, "abrir": abrir}
+                "revisado": revisado, "abrir": abrir,
+                "paridad": paridad, "duplicados": duplicados, "css-muerto": css_muerto,
+                "verificar": verificar}
     for nombre in comandos:
         sub.add_parser(nombre)
     p_ind = sub.add_parser("indice", help="consulta rutas de front, back y esquemas SQL")
     p_ind.add_argument("filtro", nargs="?", default=None, help="texto para filtrar rutas, archivos o funciones")
+    p_usos = sub.add_parser("usos", help="muestra dónde se importa un componente compartido o tag crudo")
+    p_usos.add_argument("componente", help="nombre o parte de la ruta del componente (ej. dialog, label)")
     args = parser.parse_args(argv)
     try:
         if args.cmd == "instalar":
             return instalar(args.ruta, args.carpeta)
         if args.cmd == "indice":
             return indice(AQUI, args.filtro)
+        if args.cmd == "usos":
+            return usos(AQUI, args.componente)
         if args.cmd:
             return comandos[args.cmd](AQUI)
         return max([actualizar(AQUI), validar(AQUI), cambios(AQUI)])

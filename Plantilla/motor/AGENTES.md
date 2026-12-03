@@ -11,11 +11,21 @@ Los comandos se ejecutan desde la raíz del proyecto.
 ```
 python Map_editor/motor/mapa.py indice
 python Map_editor/motor/mapa.py indice <filtro>
+python Map_editor/motor/mapa.py paridad
+python Map_editor/motor/mapa.py duplicados
+python Map_editor/motor/mapa.py css-muerto
+python Map_editor/motor/mapa.py usos <componente>
+python Map_editor/motor/mapa.py verificar
 python Map_editor/motor/mapa.py cambios
 python Map_editor/motor/mapa.py validar
 ```
 
 - **Antes de explorar carpetas o buscar rutas a mano:** ejecuta `indice` (resumen de apps, rutas front/back y esquemas SQL) o `indice <filtro>` (ubica al instante archivos React, llamadas API, handlers Go con `archivo:línea` y esquemas `.sql`).
+- `paridad` compara entre apps el modo de Tailwind (con/sin preflight), `revert-layer`, selectores globales de etiquetas (`button {`, `input {`), fuentes cargadas y `@diseno/Ui/*` usados de forma asimétrica.
+- `duplicados` detecta componentes exportados con igual nombre y similitud estructural JSX (`>= 50%`) entre apps distintas.
+- `css-muerto` lista clases e IDs definidos en el CSS de cada app que no aparecen en su código ni en carpetas compartidas.
+- `usos <componente>` muestra qué apps importan un componente compartido y cuántas veces usan la etiqueta HTML cruda (`<label>`, `<button>`, `<dialog>`, etc.).
+- `verificar` corre `npm run build` en cada app, `go test ./...` en cada back Go, `actualizar` y `validar` con resumen por paso.
 - `cambios` lista los archivos de interfaz nuevos, modificados o borrados desde la última revisión y los IDs de los objetos y pantallas que salen de cada uno. Termina con 0 si no hay cambios y con 1 si los hay: ese 1 no es un fallo.
 - `validar` lista errores (termina con 1) y avisos, como un `origen` que ya no existe.
 
@@ -83,6 +93,8 @@ Una pantalla nueva que diseñes (una idea, un rediseño, un módulo que aún no 
 - Prohibido en `html` (objetos, marco, pantallas y diálogos): `<script>`, atributos `on...=`, `javascript:`, recursos remotos (`http`, `https` o `//` en `src`, `href` o `url()`), `<iframe>`, `<object>`, `<embed>`, `<meta>`, `<noscript>`, `<noembed>`, `<noframes>`, `<xmp>` y `<plaintext>`.
 
 ## 5. Aplica "Copiar cambios"
+
+Cada comentario llega como `#n` (el número del marcador) con: dónde está, `dentro de`, `texto visible`, `medida`, `estilos` al comentar, `front`/`origen` (en grupos, `archivos`), `componente`, `origen JSX` / `componente React` (resuelto vía atributo `data-origen`/`data-source` o React Fiber en modo dev) y una o varias líneas `PIDE`; al final, las rutas del back de esas pantallas. Responde citando el `#n`.
 
 Si la persona pega un texto que empieza por `CAMBIOS MAPA`, trae ediciones (propiedad CSS o `texto`, antes y después) y comentarios sobre objetos del catálogo o sobre pantallas/diálogos de la app. En la app en vivo cada línea trae `front:`, el archivo de esa ruta. Una edición `texto` cambia el texto visible: búscalo en ese archivo o en sus componentes. Aplica el cambio en el código de la app y actualiza el `html` correspondiente para que coincida. Una edición hecha en un estilo propuesto (no `Actual`) o en un solo tema se aplica solo si la persona lo quiere así. Si algo es ambiguo, pregunta.
 

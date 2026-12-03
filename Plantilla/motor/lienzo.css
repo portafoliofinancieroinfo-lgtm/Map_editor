@@ -51,6 +51,7 @@ body {
 .nota { border: 1px solid var(--me-borde); border-radius: 6px; padding: 6px 8px; margin-bottom: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .nota small { display: block; color: var(--me-texto-2); }
 .inspector .nota button { float: right; padding: 0 6px; margin-left: 6px; }
+.me-num { display: inline-block; min-width: 18px; margin-right: 6px; border-radius: 9px; text-align: center; font-size: 11px; color: #fff; background: #C81E8C; }
 
 #lienzo { grid-area: lienzo; position: relative; overflow: hidden; touch-action: none; cursor: grab; }
 #lienzo.arrastrando, #lienzo.arrastrando * { cursor: grabbing !important; user-select: none; }

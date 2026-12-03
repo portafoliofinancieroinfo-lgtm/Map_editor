@@ -901,6 +901,7 @@
     if (esGrupo(s)) grupoActivoId = s.grupoId;
     marcar();
     inspeccionar();
+    pintarComentarios();
   }
 
   const pincel = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
@@ -1168,6 +1169,42 @@
     if (esPantalla(s)) return mapaPantallas.get(s.pantalla)?.origen || null;
     return s.obj ? objetos.get(s.obj)?.origen || null : null;
   }
+  const WRAPPERS_REACT = new Set(['Fragment', 'Suspense', 'StrictMode', 'Slot', 'SlotClone', 'Primitive', 'Portal', 'FocusScope', 'DismissableLayer', 'Provider', 'Consumer']);
+  function normalizarRutaOrigen(ruta) {
+    if (!ruta) return '';
+    const s = String(ruta).replace(/\\/g, '/');
+    const m = s.match(/(?:^|\/)((?:Apps|src|Src|packages|components)\/.*)$/i);
+    return m ? m[1] : s;
+  }
+  function origenJsx(el) {
+    if (!el) return null;
+    const marcado = el.closest?.('[data-origen], [data-mapa-origen], [data-source]');
+    const rawAttr = marcado?.getAttribute('data-origen') || marcado?.getAttribute('data-mapa-origen') || marcado?.getAttribute('data-source');
+    if (rawAttr) {
+      const m = rawAttr.match(/^(.*?):(\d+)$/);
+      return m ? { archivo: normalizarRutaOrigen(m[1]), linea: Number(m[2]), componente: '' }
+               : { archivo: normalizarRutaOrigen(rawAttr), linea: null, componente: '' };
+    }
+    const clave = Object.keys(el).find((k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
+    if (!clave) return null;
+    let f = el[clave], archivo = '', linea = null, componente = '', pasos = 0;
+    while (f && pasos++ < 25) {
+      if (!archivo && f._debugSource?.fileName) {
+        archivo = normalizarRutaOrigen(f._debugSource.fileName);
+        linea = f._debugSource.lineNumber || null;
+      }
+      const t = f.type;
+      const nom = typeof t === 'function' ? (t.displayName || t.name) : (typeof t === 'object' && t && (t.displayName || t.render?.displayName || t.render?.name));
+      if (!componente && nom && !WRAPPERS_REACT.has(nom) && /^[A-Z]/.test(nom)) componente = nom;
+      if (archivo && componente) break;
+      f = f.return;
+    }
+    return (archivo || componente) ? { archivo, linea, componente } : null;
+  }
+  const formatearOrigenJsx = (o) => o
+    ? [o.archivo ? `${o.archivo}${o.linea ? `:${o.linea}` : ''}` : '', o.componente ? `(${o.componente})` : ''].filter(Boolean).join(' ')
+    : '';
+
   function codigoDe(s, el) {
     const R = relaciones();
     if (!R) return null;
@@ -1182,6 +1219,7 @@
     return {
       pantalla, app, usa: info.usa,
       componente: slot && R.slots[slot] ? { archivo: R.slots[slot], slot } : null,
+      origen: origenJsx(el),
       back: nombres.map((nombre) => ({ nombre, ...rutas[nombre] }))
     };
   }
@@ -1189,8 +1227,10 @@
     + `${b.fn ? ` (${b.fn})` : ''}${b.escribe ? ' [escribe]' : ''}`;
   function textoCodigo(s, c) {
     const notas = datos.comentarios.filter((x) => mismoElemento(x, s)).map((x) => `  - ${x.texto}`);
+    const orig = formatearOrigenJsx(c.origen);
     return [`CONTEXTO MAPA ${raiz.dataset.proyecto}`, `Elegido: ${descripcionItem(s)}${s.firma ? ` [${s.firma} ${s.ruta}]` : ''}`,
       c.pantalla && `Pantalla (front): ${c.pantalla}`,
+      orig && `Origen JSX: ${orig}`,
       c.componente && `Componente: ${c.componente.archivo} (data-slot="${c.componente.slot}")`,
       c.usa.length && ['Importa:', ...c.usa.map((u) => `  - ${u}`)],
       c.back.length && [`Back (${c.app.back}):`, ...c.back.map((b) => `  - ${lineaBack(b)}`)],
@@ -1201,17 +1241,91 @@
     const c = codigoDe(s, el);
     if (!c) return bloque('Código', h('p', {}, 'Falta motor/relaciones.js: ejecute "python motor/mapa.py actualizar" y recargue.'));
     const dato = (titulo, valor) => [h('dt', {}, titulo), h('dd', {}, h('code', {}, valor))];
+    const orig = formatearOrigenJsx(c.origen);
     const copiarContexto = async () => {
       try { await navigator.clipboard.writeText(textoCodigo(s, c)); avisar('Contexto copiado: péguelo a la IA o en la tarea.'); }
       catch { avisar('No se pudo copiar el contexto.'); }
     };
     return bloque('Código',
       h('dl', {}, dato('Pantalla', c.pantalla || 'sin relación: configure "rutas_app" en motor/mapa.json'),
+        orig && dato('Origen JSX', orig),
         c.componente && dato('Componente', c.componente.archivo)),
       c.usa.length ? h('details', {}, h('summary', {}, `Importa (${c.usa.length})`), c.usa.map((u) => h('code', { class: 'me-linea' }, u))) : null,
       c.back.length ? h('details', { open: true }, h('summary', {}, `Back (${c.back.length})`),
         c.back.map((b) => h('code', { class: 'me-linea' + (b.escribe ? ' me-escribe' : '') }, lineaBack(b)))) : null,
       h('button', { type: 'button', onclick: copiarContexto }, 'Copiar contexto para IA'));
+  }
+
+  /* ---------- comentar: una sola caja para elemento, pantalla, objeto o grupo ---------- */
+  /* foto de lo comentado: la IA la recibe aunque el elemento cambie. No lee lo escrito en los campos. */
+  function foto(el) {
+    if (!el) return null;
+    const r = el.getBoundingClientRect(), escala = el.closest('.vcuerpo') ? vista.z : 1;
+    const zona = el.parentElement?.closest('section, form, dialog, [role="dialog"], main, nav, aside, article');
+    const campoDeTexto = el.matches('input, textarea, select, [contenteditable]');
+    return {
+      texto: campoDeTexto ? '' : acortar(el.innerText || el.textContent, 120),
+      dentro: acortar(zona?.querySelector('h1, h2, h3, h4, legend, [data-slot$="title"]')?.textContent, 60),
+      slot: el.closest('[data-slot]')?.dataset.slot || '',
+      origen: origenJsx(el),
+      medida: `${Math.round(r.width / escala)}×${Math.round(r.height / escala)} px en ventana de ${el.ownerDocument.defaultView.innerWidth} px`,
+      estilos: PROPS.map(([p]) => `${p}: ${calculado(el, p)}`).join('; ')
+    };
+  }
+  const delDestino = (c) => (esGrupo(sel) ? esGrupo(c) && c.grupoId === sel.grupoId : mismoElemento(c, sel));
+  /* un número por cosa comentada: el mismo en el marcador, en el panel y en "Copiar cambios" */
+  function numerar() {
+    const numeros = new Map();
+    datos.comentarios.forEach((c) => { const k = claveComentario(c); if (!numeros.has(k)) numeros.set(k, numeros.size + 1); });
+    return numeros;
+  }
+  const alEnviar = (caja, enviar) => caja.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); enviar(); }
+  });
+  function tarjetaComentario(c, n) {
+    const nodo = h('div', { class: 'nota' });
+    const ver = () => nodo.replaceChildren(
+      h('button', {
+        type: 'button', 'aria-label': 'Borrar comentario', title: 'Borrar comentario',
+        onclick: () => {
+          if (!confirm('¿Borrar este comentario?')) return;
+          datos.comentarios.splice(datos.comentarios.indexOf(c), 1);
+          guardar();
+          inspeccionar();
+        }
+      }, '×'),
+      h('button', { type: 'button', 'aria-label': 'Editar comentario', title: 'Editar comentario', onclick: editarTexto }, '✎'),
+      h('b', { class: 'me-num' }, String(n)), c.texto,
+      delContexto(c) ? '' : h('small', {}, `Hecho en ${nombreContexto(c)}`));
+    const editarTexto = () => {
+      const caja = h('textarea', { rows: 3, 'aria-label': 'Editar comentario' });
+      caja.value = c.texto;
+      const listo = () => { c.texto = caja.value.trim() || c.texto; guardar(); inspeccionar(); };
+      alEnviar(caja, listo);
+      caja.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); ver(); } });
+      nodo.replaceChildren(caja, h('button', { type: 'button', onclick: listo }, 'Guardar'));
+      caja.focus();
+    };
+    ver();
+    return nodo;
+  }
+  function bloqueComentar(base, el) {
+    const caja = h('textarea', { rows: 3, 'aria-label': 'Nuevo comentario', placeholder: '¿Qué quiere cambiar aquí?' });
+    const agregar = () => {
+      const texto = caja.value.trim();
+      if (!texto) return;
+      datos.comentarios.push({ ...base, estilo: estilo(), tema: tema(), texto, fecha: new Date().toLocaleDateString('sv'), foto: foto(el) });
+      guardar();
+      inspeccionar();
+      enfocarComentario();
+    };
+    alEnviar(caja, agregar);
+    const numeros = numerar();
+    return bloque('Comentario',
+      datos.comentarios.filter(delDestino).map((c) => tarjetaComentario(c, numeros.get(claveComentario(c)))),
+      caja,
+      h('div', { class: 'me-fila-ctrl' }, h('button', { type: 'button', class: 'principal', onclick: agregar }, 'Comentar'),
+        h('small', {}, 'Enter guarda · Mayús+Enter otra línea')));
   }
 
   function inspeccionar() {
@@ -1231,27 +1345,10 @@
         if (v) { g.nombre = v; guardar(); construirCapas(); inspeccionar(); }
       });
       const muestra = (g.items || []).map(resolverElemento).find(Boolean);
-      const caja = h('textarea', { rows: 3, 'aria-label': 'Comentario del grupo', placeholder: 'Escriba un comentario para todo el grupo' });
-      const agregar = () => {
-        const texto = caja.value.trim();
-        if (!texto) return;
-        datos.comentarios.push({ tipo: 'grupo', grupoId: g.id, grupoNombre: g.nombre, estilo: estilo(), tema: tema(), texto });
-        guardar();
-        inspeccionar();
-      };
-      caja.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) agregar(); });
-      const suyos = datos.comentarios.filter((c) => esGrupo(c) && c.grupoId === g.id);
       const n = (g.items || []).length;
       const partes = [
         encabezado('Editando grupo', g.nombre, `${n} elemento(s)`),
-        bloque('Comentario',
-          suyos.map((c) => nota(c, c.texto, 'Borrar comentario', () => {
-            if (!confirm('¿Borrar este comentario?')) return;
-            datos.comentarios.splice(datos.comentarios.indexOf(c), 1);
-            guardar();
-            inspeccionar();
-          })),
-          caja, h('button', { type: 'button', class: 'principal', onclick: agregar }, 'Comentar grupo')),
+        bloqueComentar({ tipo: 'grupo', grupoId: g.id, grupoNombre: g.nombre }, null),
         bloque('Elementos', n
           ? h('div', { class: 'me-sel-lista' }, g.items.map((it) => h('div', { class: 'me-sel-item' },
             h('span', { title: descripcionItem(it) }, descripcionItem(it)),
@@ -1309,29 +1406,13 @@
 
     const el = elementoSel();
     const escala = vistaActual === 'catalogo' ? vista.z : 1;
-    const caja = h('textarea', { rows: 3, 'aria-label': 'Nuevo comentario', placeholder: 'Escriba un comentario' });
-    const agregar = () => {
-      const texto = caja.value.trim();
-      if (!texto) return;
-      datos.comentarios.push({ ...sel, estilo: estilo(), tema: tema(), texto });
-      guardar();
-      inspeccionar();
-    };
-    caja.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) agregar(); });
-    const ediciones = datos.ediciones.filter(coincideItem);
+    // con un elemento elegido, solo lo suyo; con la pantalla, todos sus cambios de estilo
+    const ediciones = datos.ediciones.filter(el ? (x) => mismoElemento(x, sel) : coincideItem);
     const partes = [
       el ? encabezado('Editando elemento', sel.etiqueta || sel.firma, titulo)
         : encabezado(esVivo(sel) || esPantalla(sel) ? 'Pantalla actual' : 'Editando objeto', titulo,
           esVivo(sel) || esPantalla(sel) ? 'Clic derecho sobre algo para editarlo' : null),
-      bloqueCodigo(sel, el),
-      bloque('Comentario',
-        datos.comentarios.filter(coincideItem).map((c) => nota(c, c.texto, 'Borrar comentario', () => {
-          if (!confirm('¿Borrar este comentario?')) return;
-          datos.comentarios.splice(datos.comentarios.indexOf(c), 1);
-          guardar();
-          inspeccionar();
-        })),
-        caja, h('button', { type: 'button', class: 'principal', onclick: agregar }, 'Comentar')),
+      bloqueComentar(sel, el),
       el && textoPropio(el) ? bloque('Texto', campo(el, ['texto', 'Texto'])) : null,
       el ? bloque('Estilos', PROPS.map((prop) => campo(el, prop))) : null,
       ediciones.length ? bloque('Cambios hechos',
@@ -1357,11 +1438,12 @@
     } else if (!esVivo(sel)) {
       partes.push(bloque('Datos', lista(fichaDatos)));
     }
+    partes.push(bloqueCodigo(sel, el));
     inspector.replaceChildren(...partes.filter(Boolean));
   }
 
   /* ---------- comentarios: lista y marcadores ---------- */
-  const destino = ({ texto, estilo, tema, ...s }) => s;
+  const destino = ({ texto, estilo, tema, fecha, foto, ...s }) => s;
   const claveComentario = (c) => JSON.stringify([c.estilo, c.tema, c.tipo, c.grupoId, c.obj, c.vi, c.pantalla, c.dialogo, c.rutaApp, c.ruta, c.firma]);
   const capaMarcas = h('div', { class: 'me-marcas' }); // fuera de los cuerpos: no altera ruta()/porRuta()
   document.body.append(capaMarcas);
@@ -1383,10 +1465,9 @@
   /* La lista muestra todos; los marcadores, solo los del estilo y tema activos (como las ediciones). */
   function pintarComentarios() {
     btnBorrarComentarios.hidden = !datos.comentarios.length;
-    const numeros = new Map(), enVista = new Map();
-    const filas = datos.comentarios.map((c) => {
+    const numeros = numerar(), enVista = new Map(), filas = [];
+    datos.comentarios.forEach((c) => {
       const clave = claveComentario(c);
-      if (!numeros.has(clave)) numeros.set(clave, numeros.size + 1);
       const n = numeros.get(clave);
       const deEstaVista = vistaActual === 'catalogo' ? !esPantalla(c) && !esVivo(c) && !esGrupo(c) : appEnVivo ? esVivo(c) : esPantalla(c);
       if (c.ruta !== undefined && deEstaVista && delContexto(c)) {
@@ -1394,10 +1475,11 @@
         enVista.get(clave).textos.push(c.texto);
       }
       const lugar = [!esVivo(c) && !esGrupo(c) && (c.obj || c.pantalla), donde(c)].filter(Boolean).join(' · ');
-      return h('button', {
+      if (sel && delDestino(c)) return; // ya está arriba, en el panel
+      filas.push(h('button', {
         type: 'button', class: 'capas-obj me-com', title: `${lugar}\n${c.texto}`, 'data-busca': plano(`${c.texto} ${lugar}`),
         onclick: () => irAComentario(c)
-      }, h('b', {}, String(n)), h('span', {}, c.texto, h('small', {}, lugar)));
+      }, h('b', {}, String(n)), h('span', {}, c.texto, h('small', {}, lugar))));
     });
     marcas = [...enVista.values()].map(({ n, item, textos }) => ({
       item,
@@ -1409,8 +1491,9 @@
     capaMarcas.replaceChildren(...marcas.map((m) => m.boton));
     const seccion = $('me-comentarios');
     if (seccion) {
-      seccion.replaceChildren(h('summary', {}, `Todos los comentarios (${datos.comentarios.length})`), ...filas);
+      seccion.replaceChildren(h('summary', {}, `${filas.length < datos.comentarios.length ? 'Otros comentarios' : 'Comentarios'} (${filas.length})`), ...filas);
       filtrarCapas($('buscar').value);
+      seccion.hidden = !filas.length;
     }
   }
 
@@ -1711,8 +1794,44 @@
     const gr = datos.grupos.map((g) => `- ${g.nombre} (${g.color}, ${(g.items || []).length} elem.)\n`
       + ((g.items || []).map((it) => `  * ${descripcionItem(it)} [${it.ruta ?? ''}]`).join('\n') || '  (sin elementos)'));
     const ed = [...datos.ediciones].sort(orden).map((e) => `${linea(e)}\n  ${e.prop}: antes "${e.antes}" -> después "${e.despues}"`);
-    const co = [...datos.comentarios].sort(orden).map((c) => `${linea(c)}\n  ${c.texto.replace(/\n/g, '\n  ')}`);
-    return `CAMBIOS MAPA ${raiz.dataset.proyecto}\n\nGRUPOS (${gr.length})\n${gr.join('\n') || '(ninguno)'}\n\nEDICIONES (${ed.length})\n${ed.join('\n') || '(ninguna)'}\n\nCOMENTARIOS (${co.length})\n${co.join('\n') || '(ninguno)'}\n`;
+    /* comentarios: agrupados por número, con todo lo que la IA necesita para ubicarlos sin preguntar */
+    const numeros = numerar(), porNumero = new Map(), backs = new Map();
+    datos.comentarios.forEach((c) => {
+      const n = numeros.get(claveComentario(c));
+      if (!porNumero.has(n)) porNumero.set(n, []);
+      porNumero.get(n).push(c);
+    });
+    const archivosDe = (c) => {
+      const items = esGrupo(c) ? obtenerGrupo(c.grupoId)?.items || [] : [c];
+      return [...new Set(items.map(archivoDe).filter(Boolean))];
+    };
+    const co = [...porNumero].map(([n, suyos]) => {
+      const c = suyos[suyos.length - 1];
+      const f = suyos.map((x) => x.foto).filter(Boolean).pop() || foto(resolverElemento(destino(c)));
+      const componente = f?.slot && relaciones()?.slots[f.slot];
+      const origTxt = f?.origen
+        ? (f.origen.archivo
+            ? `  origen JSX: ${f.origen.archivo}${f.origen.linea ? `:${f.origen.linea}` : ''}${f.origen.componente ? ` (${f.origen.componente})` : ''}`
+            : (f.origen.componente ? `  componente React: ${f.origen.componente}` : ''))
+        : '';
+      suyos.flatMap(esGrupo(c) ? () => obtenerGrupo(c.grupoId)?.items || [] : (x) => [x]).forEach((x) => {
+        const k = codigoDe(x, null);
+        if (k?.back.length) backs.set(k.pantalla, k.back.map(lineaBack));
+      });
+      return [`#${n} ${linea(c)}`,
+        f?.dentro && `  dentro de: "${f.dentro}"`,
+        f?.texto && `  texto visible: "${f.texto}"`,
+        f && `  medida: ${f.medida}`,
+        f && `  estilos: ${f.estilos}`,
+        esGrupo(c) && archivosDe(c).length && `  archivos: ${archivosDe(c).join(', ')}`,
+        componente && `  componente: ${componente} (data-slot="${f.slot}")`,
+        origTxt,
+        ...suyos.map((x) => `  PIDE${x.fecha ? ` (${x.fecha})` : ''}: ${x.texto.replace(/\n/g, '\n    ')}`)
+      ].filter(Boolean).join('\n');
+    });
+    const back = [...backs].map(([archivo, lineas]) => `- ${archivo}\n${lineas.map((l) => `  ${l}`).join('\n')}`);
+    return `CAMBIOS MAPA ${raiz.dataset.proyecto}\n\nGRUPOS (${gr.length})\n${gr.join('\n') || '(ninguno)'}\n\nEDICIONES (${ed.length})\n${ed.join('\n') || '(ninguna)'}\n\nCOMENTARIOS (${datos.comentarios.length}; #n = marcador en el mapa)\n${co.join('\n\n') || '(ninguno)'}\n`
+      + (back.length ? `\nBACK DE LAS PANTALLAS COMENTADAS\n${back.join('\n')}\n` : '');
   }
   async function copiar() {
     const caja = $('txtCambios');

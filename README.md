@@ -47,6 +47,11 @@ Desde la raíz de tu proyecto:
 | `python Map_editor/motor/mapa.py cambios` | Lista archivos de interfaz nuevos, modificados o borrados y los objetos/pantallas afectados. Sale con 0 sin cambios y 1 con cambios |
 | `python Map_editor/motor/mapa.py revisado` | Da por vistos los cambios: guarda la foto actual en `motor/estado.json` |
 | `python Map_editor/motor/mapa.py indice [filtro]` | Consulta al instante el índice de rutas de front, backend Go (`archivo:línea`), dependencias y esquemas SQL (`motor/relaciones.js`) sin re-escanear el repositorio |
+| `python Map_editor/motor/mapa.py paridad` | Compara entre apps el modo de Tailwind (con/sin preflight), `revert-layer`, selectores globales de elementos, fuentes cargadas y `@diseno/Ui/*` asimétricos |
+| `python Map_editor/motor/mapa.py duplicados` | Detecta componentes con mismo nombre y pares de archivos entre apps con estructura JSX similar (`>= 50%`) |
+| `python Map_editor/motor/mapa.py css-muerto` | Lista IDs y clases definidos en `.css` propios de cada app que no se usan en su código ni en carpetas compartidas |
+| `python Map_editor/motor/mapa.py usos <componente>` | Muestra qué apps importan un componente compartido y las ocurrencias de la etiqueta HTML cruda (`<label>`, `<button>`, etc.) |
+| `python Map_editor/motor/mapa.py verificar` | Ejecuta `npm run build` de cada app, `go test ./...` de cada back Go, `actualizar` y `validar` con resumen de estado por paso |
 | `python Map_editor/motor/mapa.py abrir` | Abre el mapa en el navegador |
 
 Si un comando no puede ejecutarse (por ejemplo, falta un marcador en `motor/index.html`), muestra `ERROR` y sale con 2.
@@ -84,7 +89,7 @@ Si la app está apagada, `Abrir mapa.exe` puede encenderla sin ventana:
 
 El ejecutable debe estar dentro del proyecto.
 
-**Modo desarrollador** (botón de la barra) muestra, para lo elegido, su archivo del front, el componente compartido, lo que importa y las rutas del back con archivo y línea (`motor/relaciones.js`, que genera `actualizar`; las rutas de la app en vivo se asocian a archivos con `"rutas_app": [["/prefijo/", "ruta/Inicio.tsx"]]`). **Copiar contexto para IA** lo deja listo para pegar. En el panel también se edita el **texto** de un elemento, y las pantallas de `pantallas/` se abren desde **Pantallas propuestas** aunque la app esté encendida.
+**Modo desarrollador** (botón de la barra) muestra, para lo elegido, su archivo del front, el origen JSX/componente React (vía `data-origen`/`data-source` o React Fiber en dev), el componente compartido, lo que importa y las rutas del back con archivo y línea (`motor/relaciones.js`, que genera `actualizar`; las rutas de la app en vivo se asocian a archivos con `"rutas_app": [["/prefijo/", "ruta/Inicio.tsx"]]`). **Copiar contexto para IA** lo deja listo para pegar (y **Copiar cambios** incluye también `origen JSX` / `componente React` en cada `#n`). En el panel también se edita el **texto** de un elemento, y las pantallas de `pantallas/` se abren desde **Pantallas propuestas** aunque la app esté encendida.
 
 Al abrir, `Abrir mapa.exe` ejecuta `mapa.py actualizar` (necesita Python en el PATH; sin él abre con los datos anteriores). Si `mapa.json` define galerías, cada una se rearma con `npm run galeria` solo cuando cambió su app o algo de `"galeria": {"fuentes": [...]}`.
 
