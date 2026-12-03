@@ -846,7 +846,7 @@ def actualizar(mapa):
 
     propios_pan = [p for p in pantallas(mapa) if not p.name.startswith("auto-")]
     auto_pan = mapa / "pantallas" / "auto-00-app.js"
-    if propios_pan:
+    if propios_pan or config["url_app"]:  # con app en vivo, el resumen automático solo estorbaría
         if auto_pan.exists():
             auto_pan.unlink()
     else:
