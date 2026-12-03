@@ -46,6 +46,7 @@ Desde la raíz de tu proyecto:
 | `python Map_editor/motor/mapa.py validar` | Revisa `objetos/*.js` y `pantallas/*.js`. Sale con 1 si hay errores; un `origen` inexistente es solo un aviso |
 | `python Map_editor/motor/mapa.py cambios` | Lista archivos de interfaz nuevos, modificados o borrados y los objetos/pantallas afectados. Sale con 0 sin cambios y 1 con cambios |
 | `python Map_editor/motor/mapa.py revisado` | Da por vistos los cambios: guarda la foto actual en `motor/estado.json` |
+| `python Map_editor/motor/mapa.py indice [filtro]` | Consulta al instante el índice de rutas de front, backend Go (`archivo:línea`), dependencias y esquemas SQL (`motor/relaciones.js`) sin re-escanear el repositorio |
 | `python Map_editor/motor/mapa.py abrir` | Abre el mapa en el navegador |
 
 Si un comando no puede ejecutarse (por ejemplo, falta un marcador en `motor/index.html`), muestra `ERROR` y sale con 2.

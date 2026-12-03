@@ -9,10 +9,13 @@ Los comandos se ejecutan desde la raíz del proyecto.
 ## 1. Mira el estado
 
 ```
+python Map_editor/motor/mapa.py indice
+python Map_editor/motor/mapa.py indice <filtro>
 python Map_editor/motor/mapa.py cambios
 python Map_editor/motor/mapa.py validar
 ```
 
+- **Antes de explorar carpetas o buscar rutas a mano:** ejecuta `indice` (resumen de apps, rutas front/back y esquemas SQL) o `indice <filtro>` (ubica al instante archivos React, llamadas API, handlers Go con `archivo:línea` y esquemas `.sql`).
 - `cambios` lista los archivos de interfaz nuevos, modificados o borrados desde la última revisión y los IDs de los objetos y pantallas que salen de cada uno. Termina con 0 si no hay cambios y con 1 si los hay: ese 1 no es un fallo.
 - `validar` lista errores (termina con 1) y avisos, como un `origen` que ya no existe.
 
@@ -67,7 +70,7 @@ Una pantalla nueva que diseñes (una idea, un rediseño, un módulo que aún no 
 
 ## 3b. Modo desarrollador: relación con el código
 
-`actualizar` genera `motor/relaciones.js` (no lo edites): qué importa cada archivo del front, a qué rutas `/api/...` llama y en qué archivo y línea del back (Go) está cada una. En el mapa, **Modo desarrollador** muestra para lo elegido la pantalla del front, el componente compartido (por su `data-slot`), lo que importa y las rutas del back, y **Copiar contexto para IA** lo copia como texto.
+`actualizar` genera `motor/relaciones.js` (no lo edites): concentra todo el mapa de código del proyecto (archivos de interfaz, qué importa cada uno, a qué rutas `/api/...` llama, en qué `archivo:línea` del back Go está cada handler, `slots` compartidos y esquemas `.sql`). Consúltalo directo desde terminal con `python Map_editor/motor/mapa.py indice [filtro]` para evitar re-escanear el repositorio en cada tarea. En el mapa, **Modo desarrollador** muestra para lo elegido la pantalla del front, el componente compartido (por su `data-slot`), lo que importa y las rutas del back, y **Copiar contexto para IA** lo copia como texto.
 
 - `"rutas_app"` en `motor/mapa.json` dice qué archivo es cada ruta de la app en vivo: `[["/prefijo/", "ruta/al/Inicio.tsx"]]`. Con `#/Modulo/hoja` se busca `Modulo/hoja.tsx` junto a ese archivo.
 - Si recibes un **CONTEXTO MAPA**, empieza por esos archivos: son los que pintan y alimentan lo que la persona eligió.

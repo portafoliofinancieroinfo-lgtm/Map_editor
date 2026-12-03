@@ -2,7 +2,7 @@
 """Instalador y mantenimiento del mapa visual. Solo biblioteca estándar, sin red.
 
 Desde el repositorio:  python Plantilla/motor/mapa.py instalar RUTA_PROYECTO [--carpeta Map_editor]
-Ya instalado:          python Map_editor/motor/mapa.py [actualizar|validar|cambios|revisado|abrir]
+Ya instalado:          python Map_editor/motor/mapa.py [actualizar|validar|cambios|revisado|indice|abrir]
 """
 import argparse
 import fnmatch
@@ -655,9 +655,14 @@ def compartidos(mapa, config, interfaz):
 
 # ---------------------------------------------------------------- relaciones con el código (modo desarrollador)
 
-API_LLAMADA = re.compile(r"""\bapi\w*\s*(?:<[^>()]*>)?\s*\(\s*['"]([\w-]+)['"]|['"`]/api/([\w-]+)""")
+API_LLAMADA = re.compile(r"""\bapi\w*\s*(?:<[^>()]*>)?\s*\(\s*['"]([\w-]+)['"]|['"`]((?:/[\w-]+)*/api/[\w-]+)""")
 SLOT = re.compile(r"""(?<!\[)data-slot=\s*\{?\s*['"]([\w-]+)['"]""")
 RUTA_GO = re.compile(r'^\s*"([A-Za-z_]\w*)"\s*:\s*\{(.*)$')
+HANDLE_GO = re.compile(r'\bHandleFunc\(\s*"([^"]+)"\s*,\s*([^)]+)\)')
+TRIM_PREFIX_GO = re.compile(r'strings\.TrimPrefix\([^,]+,\s*"(/[^"]*/)"\)')
+CASE_GO = re.compile(r'^\s*case\s+"([^"]+)"\s*:')
+METHOD_GO = re.compile(r'\bhttp\.Method(Get|Post|Put|Patch|Delete)\b')
+HANDLER_CALL_GO = re.compile(r'\b([\w.]+)\(\s*w\s*,\s*r\s*\)')
 FUNC_GO = re.compile(r"^func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*[\[(]")
 
 
@@ -701,7 +706,90 @@ def rutas_go(raiz, back):
             archivo, num = donde(fn, rel, i)
             salida[m[1]] = {"metodo": metodo[1], "fn": fn, "archivo": archivo, "linea": num,
                             "escribe": bool(re.search(r"\bEscribe:\s*true", cuerpo))}
+    for rel, lineas in sorted(textos.items()):
+        for i, linea in enumerate(lineas, 1):
+            hm = HANDLE_GO.search(linea)
+            if not hm:
+                continue
+            bruta = hm[1].strip()
+            partes = bruta.split(None, 1)
+            if len(partes) == 2 and partes[0] in ("GET", "POST", "PUT", "PATCH", "DELETE"):
+                metodo_h, ruta_h = partes[0], partes[1].strip()
+            else:
+                metodo_h, ruta_h = "HTTP", bruta
+            fn_cruda = hm[2].strip()
+            fm = re.match(r"^([\w.]+)", fn_cruda) if not fn_cruda.startswith("func") else None
+            fn = fm[1] if fm and fm[1] not in ("nil", "true", "false") else None
+            archivo, num = donde(fn, rel, i)
+            salida.setdefault(ruta_h, {"metodo": metodo_h, "fn": fn, "archivo": archivo, "linea": num,
+                                       "escribe": metodo_h in ("POST", "PUT", "PATCH", "DELETE")})
+    for rel, lineas in sorted(textos.items()):
+        idx = 0
+        while idx < len(lineas):
+            tm = TRIM_PREFIX_GO.search(lineas[idx])
+            if not tm:
+                idx += 1
+                continue
+            prefijo = tm[1]
+            idx += 1
+            while idx < len(lineas) and idx < len(lineas) and not re.search(r"\bswitch\b", lineas[idx]):
+                if re.match(r"^\s*func\b", lineas[idx]):
+                    break
+                idx += 1
+            if idx >= len(lineas) or not re.search(r"\bswitch\b", lineas[idx]):
+                continue
+            prof = lineas[idx].count("{") - lineas[idx].count("}")
+            idx += 1
+            caso_actual = None
+            cuerpo_caso = []
+
+            def cerrar_caso():
+                if not caso_actual:
+                    return
+                accion_c, linea_c = caso_actual
+                texto_c = "\n".join(cuerpo_caso)
+                mm = METHOD_GO.search(texto_c)
+                metodo_c = mm[1].upper() if mm else "HTTP"
+                hm_c = HANDLER_CALL_GO.search(texto_c)
+                fn_c = hm_c[1] if hm_c else None
+                arch_c, num_c = donde(fn_c, rel, linea_c)
+                salida.setdefault(prefijo + accion_c, {
+                    "metodo": metodo_c, "fn": fn_c, "archivo": arch_c, "linea": num_c,
+                    "escribe": metodo_c in ("POST", "PUT", "PATCH", "DELETE"),
+                })
+
+            while idx < len(lineas) and prof > 0:
+                l_act = lineas[idx]
+                if prof == 1:
+                    cm = CASE_GO.match(l_act)
+                    if cm:
+                        cerrar_caso()
+                        caso_actual = (cm[1], idx + 1)
+                        cuerpo_caso = []
+                    elif re.match(r"^\s*default\s*:", l_act):
+                        cerrar_caso()
+                        caso_actual = None
+                        cuerpo_caso = []
+                    elif caso_actual:
+                        cuerpo_caso.append(l_act)
+                elif caso_actual:
+                    cuerpo_caso.append(l_act)
+                prof += l_act.count("{") - l_act.count("}")
+                idx += 1
+            cerrar_caso()
     return salida
+
+
+def esquemas_go(raiz, back):
+    """Lista archivos .sql de un backend Go excluyendo carpetas ignoradas o de prueba."""
+    carpeta = raiz / back
+    salida = []
+    for actual, subs, nombres in os.walk(str(carpeta)):
+        subs[:] = [s for s in subs if not s.startswith(".") and s.lower() not in OMITIR and s.lower() != "testdata"]
+        for n in nombres:
+            if n.lower().endswith(".sql"):
+                salida.append(Path(actual, n).relative_to(raiz).as_posix())
+    return sorted(salida)
 
 
 def relaciones(mapa, config, reparto, deps):
@@ -712,7 +800,13 @@ def relaciones(mapa, config, reparto, deps):
     archivos = {}
     for rel in sorted(deps, key=lambda r: (propio(r), r)):  # primero lo compartido: define los data-slot
         texto = leer_codigo(raiz / rel)
-        archivos[rel] = {"usa": deps[rel], "api": sorted({a or b for a, b in API_LLAMADA.findall(texto)}),
+        apis = set()
+        for a, b in API_LLAMADA.findall(texto):
+            if a:
+                apis.add(a)
+            elif b:
+                apis.add(b[5:] if b.startswith("/api/") else b)
+        archivos[rel] = {"usa": deps[rel], "api": sorted(apis),
                          "slots": sorted(set(SLOT.findall(texto)))}
     slots = {}
     for rel, info in archivos.items():
@@ -726,8 +820,9 @@ def relaciones(mapa, config, reparto, deps):
         if back and back not in backs:
             backs[back] = rutas_go(raiz, back)
         salida_apps.append({"id": app["id"], "nombre": app["nombre"], "back": back})
+    esquemas = {back: esquemas_go(raiz, back) for back in backs}
     return {"apps": salida_apps, "archivos": archivos, "slots": slots, "back": backs,
-            "rutas_app": config.get("rutas_app") or []}
+            "esquemas": esquemas, "rutas_app": config.get("rutas_app") or []}
 
 
 # ---------------------------------------------------------------- comandos
@@ -947,6 +1042,90 @@ def revisado(mapa):
     return 0
 
 
+def indice(mapa, filtro=None):
+    """Consulta rápida de rutas de front, backend Go, dependencias y esquemas SQL sin escanear el repositorio."""
+    rel_js = mapa / "motor" / "relaciones.js"
+    if not rel_js.exists():
+        raise Fallo("Falta motor/relaciones.js; ejecuta primero: actualizar")
+    prefijo = "window.MAPA_RELACIONES = "
+    crudo = leer(rel_js)
+    if prefijo not in crudo:
+        raise Fallo("motor/relaciones.js inválido; regenéralo con: actualizar")
+    datos = json.loads(crudo.split(prefijo, 1)[1].rstrip().rstrip(";"))
+
+    apps = datos.get("apps") or []
+    archivos = datos.get("archivos") or {}
+    slots = datos.get("slots") or {}
+    back = datos.get("back") or {}
+    esquemas = datos.get("esquemas") or {}
+    rutas_app = datos.get("rutas_app") or []
+
+    if not filtro:
+        print("APPS:")
+        for app in apps:
+            print("  %s: front=%s | back=%s" % (app.get("nombre"), app.get("id"), app.get("back") or "-"))
+        if rutas_app:
+            print("RUTAS_APP:")
+            for pref, arch in rutas_app:
+                print("  %s -> %s" % (pref, arch))
+        if esquemas:
+            print("ESQUEMAS:")
+            for b, lista in sorted(esquemas.items()):
+                print("  %s: %s" % (b, ", ".join(lista) or "(ninguno)"))
+        resumen_back = ", ".join("%s=%d" % (b, len(r)) for b, r in sorted(back.items()))
+        print("TOTALES: %d archivos front, %d slots, rutas back (%s)"
+              % (len(archivos), len(slots), resumen_back or "0"))
+        print("Consulta puntual: python Map_editor/motor/mapa.py indice <filtro>")
+        return 0
+
+    q = filtro.strip().lower()
+    front_hits = {}
+    apis_relacionadas = set()
+    for rel, info in sorted(archivos.items()):
+        apis = info.get("api") or []
+        usa = info.get("usa") or []
+        if q in rel.lower() or any(q in a.lower() for a in apis) or any(q in u.lower() for u in usa):
+            front_hits[rel] = info
+            apis_relacionadas.update(apis)
+
+    print("FRONT (%d):" % len(front_hits))
+    for rel, info in front_hits.items():
+        print("  %s" % rel)
+        if info.get("usa"):
+            print("    usa: %s" % ", ".join(info["usa"]))
+        if info.get("api"):
+            print("    api: %s" % ", ".join(info["api"]))
+
+    back_hits = []
+    for b, rutas in sorted(back.items()):
+        for ruta, info in sorted(rutas.items()):
+            fn = info.get("fn") or ""
+            arch = info.get("archivo") or ""
+            if (q in ruta.lower() or q in fn.lower() or q in arch.lower()
+                    or ruta in apis_relacionadas):
+                back_hits.append((b, ruta, info))
+
+    print("BACK (%d):" % len(back_hits))
+    for b, ruta, info in back_hits:
+        fn_txt = " (%s)" % info["fn"] if info.get("fn") else ""
+        print("  [%s] %s %s -> %s:%s%s"
+              % (b, info.get("metodo"), ruta, info.get("archivo"), info.get("linea"), fn_txt))
+
+    slot_hits = [(s, arch) for s, arch in sorted(slots.items()) if q in s.lower() or q in arch.lower()]
+    if slot_hits:
+        print("SLOTS (%d):" % len(slot_hits))
+        for s, arch in slot_hits:
+            print("  %s -> %s" % (s, arch))
+
+    esq_hits = [(b, e) for b, lista in sorted(esquemas.items()) for e in lista if q in e.lower() or q in b.lower()]
+    if esq_hits:
+        print("ESQUEMAS (%d):" % len(esq_hits))
+        for b, e in esq_hits:
+            print("  [%s] %s" % (b, e))
+
+    return 0
+
+
 def abrir(mapa):
     leer_config(mapa)
     webbrowser.open((mapa / "motor" / "index.html").as_uri())
@@ -986,6 +1165,8 @@ def instalar(proyecto, carpeta):
                   "tokens": None, "ignorar": [], "solo_lectura": True}
         escribir(destino / "motor" / "mapa.json", a_json(config))
     for final, datos in copias:
+        if final.is_file() and final.read_bytes() == datos:
+            continue
         final.parent.mkdir(parents=True, exist_ok=True)
         final.write_bytes(datos)
     print("%s en %s" % ("Instalado" if nuevo else "Motor actualizado", destino))
@@ -1005,10 +1186,14 @@ def main(argv=None):
                 "revisado": revisado, "abrir": abrir}
     for nombre in comandos:
         sub.add_parser(nombre)
+    p_ind = sub.add_parser("indice", help="consulta rutas de front, back y esquemas SQL")
+    p_ind.add_argument("filtro", nargs="?", default=None, help="texto para filtrar rutas, archivos o funciones")
     args = parser.parse_args(argv)
     try:
         if args.cmd == "instalar":
             return instalar(args.ruta, args.carpeta)
+        if args.cmd == "indice":
+            return indice(AQUI, args.filtro)
         if args.cmd:
             return comandos[args.cmd](AQUI)
         return max([actualizar(AQUI), validar(AQUI), cambios(AQUI)])
