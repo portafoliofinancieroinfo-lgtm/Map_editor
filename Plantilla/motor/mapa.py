@@ -645,7 +645,89 @@ def compartidos(mapa, config, interfaz):
                       for a, (d, v) in usos.items() if e in d or e in v}}
             for e in sorted(elementos) if elegible(e)
         ],
+        # lo que importa cada archivo de código; actualizar lo pasa a relaciones.js
+        "_deps": {rel: sorted(dependencias(rel, app)) for app in sorted(paquetes) for rel in propios.get(app, [])
+                  if rel.lower().endswith(CODIGO)} | {
+            e: sorted(dependencias(e, de)) for e in sorted(elementos) if e.lower().endswith(CODIGO)
+            for de in [next((a for a, (d, v) in usos.items() if e in d or e in v), None)] if de},
     }
+
+
+# ---------------------------------------------------------------- relaciones con el código (modo desarrollador)
+
+API_LLAMADA = re.compile(r"""\bapi\w*\s*(?:<[^>()]*>)?\s*\(\s*['"]([\w-]+)['"]|['"`]/api/([\w-]+)""")
+SLOT = re.compile(r"""(?<!\[)data-slot=\s*\{?\s*['"]([\w-]+)['"]""")
+RUTA_GO = re.compile(r'^\s*"([A-Za-z_]\w*)"\s*:\s*\{(.*)$')
+FUNC_GO = re.compile(r"^func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*[\[(]")
+
+
+def leer_codigo(ruta):
+    """Texto de un archivo del anfitrión: un byte raro no debe frenar el mapa."""
+    return ruta.read_bytes().decode("utf-8", "replace")
+
+
+def rutas_go(raiz, back):
+    """Rutas de las tablas de un backend en Go ("nombre": {"GET", ..., funcion}) y dónde está cada función."""
+    carpeta = raiz / back
+    textos = {}
+    for actual, subs, nombres in os.walk(str(carpeta)):
+        subs[:] = [s for s in subs if not s.startswith(".") and s.lower() not in OMITIR and s.lower() != "testdata"]
+        for n in nombres:
+            if n.endswith(".go") and not n.endswith("_test.go"):
+                ruta = Path(actual, n)
+                textos[ruta.relative_to(raiz).as_posix()] = leer_codigo(ruta).splitlines()
+    definiciones = {}  # nombre -> [(archivo, línea)]: el mismo nombre puede existir en varios paquetes
+    for rel, lineas in sorted(textos.items()):
+        for i, linea in enumerate(lineas, 1):
+            m = FUNC_GO.match(linea)
+            if m:
+                definiciones.setdefault(m[1], []).append((rel, i))
+
+    def donde(fn, rel, i):
+        """La función del mismo paquete (carpeta) que la tabla, salvo "paquete.Funcion"; si no, la primera con ese nombre."""
+        sitios = definiciones.get(fn.split(".")[-1], []) if fn else []
+        mismo = [s for s in sitios if "." not in fn and posixpath.dirname(s[0]) == posixpath.dirname(rel)]
+        return (mismo or sitios or [(rel, i)])[0]
+    salida = {}
+    for rel, lineas in sorted(textos.items()):
+        for i, linea in enumerate(lineas, 1):
+            m = RUTA_GO.match(linea)
+            cuerpo = m and m[2].split("//")[0]
+            metodo = cuerpo and re.search(r'"(GET|POST|PUT|PATCH|DELETE)"', cuerpo)
+            if not metodo:
+                continue
+            fn = re.search(r"\bFn:\s*([\w.]+)", cuerpo) or re.search(r",\s*([A-Za-z_][\w.]*)\s*\}", cuerpo)
+            fn = fn[1] if fn and fn[1] not in ("true", "false", "func", "nil") else None
+            archivo, num = donde(fn, rel, i)
+            salida[m[1]] = {"metodo": metodo[1], "fn": fn, "archivo": archivo, "linea": num,
+                            "escribe": bool(re.search(r"\bEscribe:\s*true", cuerpo))}
+    return salida
+
+
+def relaciones(mapa, config, reparto, deps):
+    """Datos de motor/relaciones.js: qué usa cada archivo del front, a qué rutas del back llama y dónde están."""
+    raiz = (mapa / config["raiz"]).resolve()
+    apps = reparto["apps"]
+    propio = lambda rel: any(rel.startswith(a["id"] + "/") for a in apps)
+    archivos = {}
+    for rel in sorted(deps, key=lambda r: (propio(r), r)):  # primero lo compartido: define los data-slot
+        texto = leer_codigo(raiz / rel)
+        archivos[rel] = {"usa": deps[rel], "api": sorted({a or b for a, b in API_LLAMADA.findall(texto)}),
+                         "slots": sorted(set(SLOT.findall(texto)))}
+    slots = {}
+    for rel, info in archivos.items():
+        for s in info["slots"]:
+            slots.setdefault(s, rel)
+    backs, salida_apps = {}, []
+    for app in apps:
+        partes = app["id"].split("/")
+        back = next((d for d in ("/".join(partes[:i]) for i in range(len(partes), 0, -1))
+                     if (raiz / d / "go.mod").is_file()), None)
+        if back and back not in backs:
+            backs[back] = rutas_go(raiz, back)
+        salida_apps.append({"id": app["id"], "nombre": app["nombre"], "back": back})
+    return {"apps": salida_apps, "archivos": archivos, "slots": slots, "back": backs,
+            "rutas_app": config.get("rutas_app") or []}
 
 
 # ---------------------------------------------------------------- comandos
@@ -786,6 +868,7 @@ def actualizar(mapa):
 
     galerias_al_dia = armar_galerias(mapa, config)
     reparto = compartidos(mapa, config, archivos)
+    deps = reparto.pop("_deps")
     galeria = config.get("galeria") or {}  # páginas propias que muestran piezas reales en Grupos
     for app in reparto["apps"]:
         if app["id"] in galeria.get("apps", {}):
@@ -796,6 +879,10 @@ def actualizar(mapa):
     escribir(motor / "compartidos.js",
              "// Generado por mapa.py: no editar, se sobrescribe.\nwindow.MAPA_COMPARTIDOS = %s;\n"
              % json.dumps(reparto, ensure_ascii=False, separators=(",", ":")))
+
+    escribir(motor / "relaciones.js",
+             "// Generado por mapa.py: no editar, se sobrescribe.\nwindow.MAPA_RELACIONES = %s;\n"
+             % json.dumps(relaciones(mapa, config, reparto, deps), ensure_ascii=False, separators=(",", ":")))
 
     if not (motor / "estado.json").exists():
         escribir(motor / "estado.json", a_json({"archivos": foto(archivos)}))

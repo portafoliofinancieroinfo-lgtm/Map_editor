@@ -83,6 +83,8 @@ Si la app está apagada, `Abrir mapa.exe` puede encenderla sin ventana:
 
 El ejecutable debe estar dentro del proyecto.
 
+**Modo desarrollador** (botón de la barra) muestra, para lo elegido, su archivo del front, el componente compartido, lo que importa y las rutas del back con archivo y línea (`motor/relaciones.js`, que genera `actualizar`; las rutas de la app en vivo se asocian a archivos con `"rutas_app": [["/prefijo/", "ruta/Inicio.tsx"]]`). **Copiar contexto para IA** lo deja listo para pegar. En el panel también se edita el **texto** de un elemento, y las pantallas de `pantallas/` se abren desde **Pantallas propuestas** aunque la app esté encendida.
+
 Al abrir, `Abrir mapa.exe` ejecuta `mapa.py actualizar` (necesita Python en el PATH; sin él abre con los datos anteriores). Si `mapa.json` define galerías, cada una se rearma con `npm run galeria` solo cuando cambió su app o algo de `"galeria": {"fuentes": [...]}`.
 
 ## La simbiosis

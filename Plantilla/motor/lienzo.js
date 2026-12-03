@@ -126,6 +126,7 @@
 
   /* ---------- estado de vistas, multi-selección y modo en vivo ---------- */
   let appEnVivo = false;
+  let vivoDisponible = false; // la app real respondió: se puede volver a ella desde una pantalla propuesta
   let ultimaRutaViva = '/';
   const rutasVisitadas = new Set(['/']);
   datos.ediciones.forEach((e) => { if (esVivo(e) && e.rutaApp) rutasVisitadas.add(e.rutaApp); });
@@ -286,11 +287,22 @@
     });
   }
 
+  /* Una edición es una propiedad CSS o "texto": el primer texto propio del elemento (sus íconos no se tocan). */
+  const textoPropio = (el) => [...el.childNodes].find((n) => n.nodeType === 3 && n.nodeValue.trim());
+  const leer = (el, prop) => (prop === 'texto' ? textoPropio(el)?.nodeValue.trim() ?? '' : calculado(el, prop));
+  function ponerEdicion(el, e) {
+    if (e.prop !== 'texto') return el.style.setProperty(e.prop, e.despues, 'important');
+    const n = textoPropio(el);
+    if (!n) return;
+    if (el.dataset.meTexto === undefined) el.dataset.meTexto = n.nodeValue;
+    n.nodeValue = e.despues;
+  }
+
   function aplicarEdiciones(cuerpo, filtro) {
     if (!cuerpo) return;
     datos.ediciones.filter((e) => delContexto(e) && filtro(e)).forEach((e) => {
       const el = porRuta(cuerpo, e.ruta);
-      if (el && firma(el) === e.firma) el.style.setProperty(e.prop, e.despues, 'important');
+      if (el && firma(el) === e.firma) ponerEdicion(el, e);
     });
   }
 
@@ -415,11 +427,17 @@
       }
       delete el.dataset.meProps;
     });
+    d.querySelectorAll('[data-me-texto]').forEach((el) => {
+      const n = textoPropio(el);
+      if (n) n.nodeValue = el.dataset.meTexto;
+      delete el.dataset.meTexto;
+    });
     const actual = rutaActualVivo();
     datos.ediciones.filter((e) => esVivo(e) && e.rutaApp === actual && delContexto(e)).forEach((e) => {
       const el = porRuta(d.body, e.ruta);
       if (el && firma(el) === e.firma) {
-        el.style.setProperty(e.prop, e.despues, 'important');
+        ponerEdicion(el, e);
+        if (e.prop === 'texto') return;
         const prev = el.dataset.meProps ? el.dataset.meProps.split(',') : [];
         if (!prev.includes(e.prop)) prev.push(e.prop);
         el.dataset.meProps = prev.join(',');
@@ -1056,10 +1074,10 @@
   function editarItem(item, prop, valor) {
     const el = resolverElemento(item);
     valor = valor.trim();
-    if (!el || (valor && !CSS.supports(prop, valor))) return false;
+    if (!el || (valor && prop !== 'texto' && !CSS.supports(prop, valor))) return false;
     const i = datos.ediciones.findIndex((e) => mismoElemento(e, item) && delContexto(e) && e.prop === prop);
     const previa = datos.ediciones[i];
-    const antes = previa ? previa.antes : calculado(el, prop);
+    const antes = previa ? previa.antes : leer(el, prop);
     if (i >= 0) datos.ediciones.splice(i, 1);
     if (valor) datos.ediciones.push({ ...item, estilo: estilo(), tema: tema(), prop, antes, despues: valor });
     return true;
@@ -1099,7 +1117,7 @@
   }
 
   function campo(el, [prop, etiqueta, esColor], alCambiar) {
-    const actual = calculado(el, prop);
+    const actual = leer(el, prop);
     const texto = h('input', { type: 'text', value: actual, 'aria-label': etiqueta });
     const cambiar = (v) => {
       const ok = alCambiar ? alCambiar(prop, v) : editar(prop, v);
@@ -1130,6 +1148,71 @@
   const encabezado = (tipo, nombre, detalle) => h('header', { class: 'me-editando' },
     h('small', {}, tipo), h('h2', {}, nombre), detalle && h('small', {}, detalle));
   const bloque = (titulo, ...hijos) => h('section', { class: 'me-bloque' }, titulo && h('h3', {}, titulo), ...hijos);
+
+  /* ---------- modo desarrollador: de lo elegido a su código (motor/relaciones.js, lo genera mapa.py) ---------- */
+  const relaciones = () => window.MAPA_RELACIONES || null;
+  const existe = (r) => Object.keys(relaciones().archivos).find((a) => a.toLowerCase() === r.toLowerCase());
+  /* "/#/Radian/compras" -> Src/Radian/compras.tsx, según "rutas_app" de mapa.json: [prefijo, archivo de inicio] */
+  function archivoDeRuta(rutaApp) {
+    const R = relaciones();
+    if (!R) return null;
+    const [base, hash = ''] = rutaApp.split('#');
+    const regla = R.rutas_app.filter(([p]) => base.startsWith(p)).sort((a, b) => b[0].length - a[0].length)[0];
+    if (!regla) return null;
+    const camino = hash.split('?')[0].replace(/^\/+|\/+$/g, '');
+    const dir = regla[1].slice(0, regla[1].lastIndexOf('/'));
+    return (camino && [`${dir}/${camino}.tsx`, `${dir}/${camino}/index.tsx`].map(existe).find(Boolean)) || regla[1];
+  }
+  function archivoDe(s) {
+    if (esVivo(s)) return archivoDeRuta(s.rutaApp);
+    if (esPantalla(s)) return mapaPantallas.get(s.pantalla)?.origen || null;
+    return s.obj ? objetos.get(s.obj)?.origen || null : null;
+  }
+  function codigoDe(s, el) {
+    const R = relaciones();
+    if (!R) return null;
+    const pantalla = archivoDe(s);
+    const info = (pantalla && R.archivos[pantalla]) || { usa: [] };
+    const app = pantalla && R.apps.find((a) => pantalla.startsWith(a.id + '/'));
+    const slot = el?.closest?.('[data-slot]')?.dataset.slot;
+    // la pantalla y los componentes propios que importa (p. ej. "-anticipos.tsx") llaman al back
+    const fuentes = [pantalla, ...info.usa.filter((u) => app && u.startsWith(app.id + '/') && u.endsWith('.tsx'))];
+    const nombres = [...new Set(fuentes.flatMap((f) => R.archivos[f]?.api || []))].sort();
+    const rutas = (app?.back && R.back[app.back]) || {};
+    return {
+      pantalla, app, usa: info.usa,
+      componente: slot && R.slots[slot] ? { archivo: R.slots[slot], slot } : null,
+      back: nombres.map((nombre) => ({ nombre, ...rutas[nombre] }))
+    };
+  }
+  const lineaBack = (b) => `${b.metodo || '?'} /api/${b.nombre} -> ${b.archivo ? `${b.archivo}:${b.linea}` : 'no encontrada en el back'}`
+    + `${b.fn ? ` (${b.fn})` : ''}${b.escribe ? ' [escribe]' : ''}`;
+  function textoCodigo(s, c) {
+    const notas = datos.comentarios.filter((x) => mismoElemento(x, s)).map((x) => `  - ${x.texto}`);
+    return [`CONTEXTO MAPA ${raiz.dataset.proyecto}`, `Elegido: ${descripcionItem(s)}${s.firma ? ` [${s.firma} ${s.ruta}]` : ''}`,
+      c.pantalla && `Pantalla (front): ${c.pantalla}`,
+      c.componente && `Componente: ${c.componente.archivo} (data-slot="${c.componente.slot}")`,
+      c.usa.length && ['Importa:', ...c.usa.map((u) => `  - ${u}`)],
+      c.back.length && [`Back (${c.app.back}):`, ...c.back.map((b) => `  - ${lineaBack(b)}`)],
+      notas.length && ['Comentarios:', ...notas]].flat().filter(Boolean).join('\n');
+  }
+  function bloqueCodigo(s, el) {
+    if (!datos.dev) return null;
+    const c = codigoDe(s, el);
+    if (!c) return bloque('Código', h('p', {}, 'Falta motor/relaciones.js: ejecute "python motor/mapa.py actualizar" y recargue.'));
+    const dato = (titulo, valor) => [h('dt', {}, titulo), h('dd', {}, h('code', {}, valor))];
+    const copiarContexto = async () => {
+      try { await navigator.clipboard.writeText(textoCodigo(s, c)); avisar('Contexto copiado: péguelo a la IA o en la tarea.'); }
+      catch { avisar('No se pudo copiar el contexto.'); }
+    };
+    return bloque('Código',
+      h('dl', {}, dato('Pantalla', c.pantalla || 'sin relación: configure "rutas_app" en motor/mapa.json'),
+        c.componente && dato('Componente', c.componente.archivo)),
+      c.usa.length ? h('details', {}, h('summary', {}, `Importa (${c.usa.length})`), c.usa.map((u) => h('code', { class: 'me-linea' }, u))) : null,
+      c.back.length ? h('details', { open: true }, h('summary', {}, `Back (${c.back.length})`),
+        c.back.map((b) => h('code', { class: 'me-linea' + (b.escribe ? ' me-escribe' : '') }, lineaBack(b)))) : null,
+      h('button', { type: 'button', onclick: copiarContexto }, 'Copiar contexto para IA'));
+  }
 
   function inspeccionar() {
     if (!sel) {
@@ -1240,6 +1323,7 @@
       el ? encabezado('Editando elemento', sel.etiqueta || sel.firma, titulo)
         : encabezado(esVivo(sel) || esPantalla(sel) ? 'Pantalla actual' : 'Editando objeto', titulo,
           esVivo(sel) || esPantalla(sel) ? 'Clic derecho sobre algo para editarlo' : null),
+      bloqueCodigo(sel, el),
       bloque('Comentario',
         datos.comentarios.filter(coincideItem).map((c) => nota(c, c.texto, 'Borrar comentario', () => {
           if (!confirm('¿Borrar este comentario?')) return;
@@ -1248,6 +1332,7 @@
           inspeccionar();
         })),
         caja, h('button', { type: 'button', class: 'principal', onclick: agregar }, 'Comentar')),
+      el && textoPropio(el) ? bloque('Texto', campo(el, ['texto', 'Texto'])) : null,
       el ? bloque('Estilos', PROPS.map((prop) => campo(el, prop))) : null,
       ediciones.length ? bloque('Cambios hechos',
         ediciones.map((e) => nota(e, `${e.prop}: ${e.antes} -> ${e.despues}`, 'Quitar edición', () => quitarEdicion(e)))) : null
@@ -1429,7 +1514,14 @@
     h('form', { method: 'dialog' }, h('button', {}, 'Cerrar')));
   document.body.append(ayuda);
   $('btnCopiar').before(h('button', { type: 'button', title: 'Atajos de teclado (tecla ?)', onclick: () => ayuda.showModal() }, 'Atajos (?)'));
-  $('btnCopiar').before(btnBorrarComentarios);
+  const btnDev = h('button', { type: 'button', title: 'Muestra el código del front y del back de lo elegido' }, 'Modo desarrollador');
+  const pintarDev = () => {
+    btnDev.classList.toggle('principal', Boolean(datos.dev));
+    btnDev.setAttribute('aria-pressed', String(Boolean(datos.dev)));
+  };
+  btnDev.addEventListener('click', () => { datos.dev = !datos.dev; guardar(); pintarDev(); inspeccionar(); });
+  pintarDev();
+  $('btnCopiar').before(btnDev, btnBorrarComentarios);
 
   const CAMPOS = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), '
     + '[role="textbox"], [role="searchbox"], [role="combobox"], [role="listbox"], [role="menu"], [role="grid"], [role="spinbutton"]';
@@ -1505,7 +1597,18 @@
               }
             }, '✎'));
         })));
+      if (pantallas.length) {
+        bloques.push(h('details', { open: true }, h('summary', {}, 'Pantallas propuestas'),
+          pantallas.map((p) => h('button', {
+            type: 'button', class: 'capas-obj', 'data-busca': plano(`${p.id} ${p.nombre}`), title: p.origen || p.nombre,
+            onclick: () => { appEnVivo = false; pantallaActiva = String(p.id); dialogoActivo = null; cambiarVista('app'); }
+          }, h('b', {}, p.id), h('span', {}, p.nombre)))));
+      }
     } else if (vistaActual === 'app') {
+      if (vivoDisponible) {
+        bloques.push(h('button', { type: 'button', class: 'principal', onclick: () => { appEnVivo = true; cambiarVista('app'); } },
+          '← Volver a la app real'));
+      }
       const grupos = new Map();
       pantallas.forEach((p) => {
         const g = p.grupo || 'Pantallas';
@@ -1587,7 +1690,10 @@
     const elemInfo = (x) => x.firma ? ` | elemento: ${x.etiqueta ? `${x.etiqueta} ` : ''}${x.firma} [${x.ruta}]` : '';
     const linea = (x) => {
       if (esGrupo(x)) return `- Grupo "${x.grupoNombre || obtenerGrupo(x.grupoId)?.nombre || x.grupoId}" | estilo: ${nombreContexto(x)}`;
-      if (esVivo(x)) return `- App en vivo ${etiquetaRuta(x.rutaApp)} | estilo: ${nombreContexto(x)}${elemInfo(x)}`;
+      if (esVivo(x)) {
+        const front = archivoDeRuta(x.rutaApp);
+        return `- App en vivo ${etiquetaRuta(x.rutaApp)} | estilo: ${nombreContexto(x)}${elemInfo(x)}${front ? ` | front: ${front}` : ''}`;
+      }
       if (esPantalla(x)) {
         const p = mapaPantallas.get(x.pantalla);
         const d = x.dialogo && mapaDialogos.get(x.dialogo);
@@ -1692,6 +1798,7 @@
   $('btnVistaGrupos')?.addEventListener('click', () => cambiarVista('grupos'));
   const refrescarGrupos = () => { if (vistaActual === 'grupos') cambiarVista('grupos'); };
   document.head.append(h('script', { src: 'compartidos.js', onload: refrescarGrupos, onerror: refrescarGrupos }));
+  document.head.append(h('script', { src: 'relaciones.js', onload: () => { if (datos.dev) inspeccionar(); } }));
   $('selDispositivo').addEventListener('change', (e) => cambiarDispositivo(e.target.value));
   $('selEstilo').addEventListener('change', (e) => cambiarApariencia(e.target.value, tema()));
   $('btnTema').addEventListener('click', () => cambiarApariencia(raiz.dataset.estilo, tema() === 'dark' ? 'light' : 'dark'));
@@ -1714,7 +1821,7 @@
       .then((meta) => {
         if (meta?.modo === 'estatico') avisar(`App apagada: está viendo la recreación. Para verla en vivo, enciéndala en ${meta.url_app} y recargue (F5).`);
         if (!meta || meta.modo !== 'vivo') return;
-        appEnVivo = true;
+        appEnVivo = vivoDisponible = true;
         avisar(meta.lectura === 'true' ? 'Modo lectura: es su app real; desde el mapa no se guarda nada.' : `Conectado a ${meta.url_app}`);
         cambiarVista(vistaActual);
       })

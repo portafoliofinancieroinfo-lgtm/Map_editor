@@ -61,6 +61,17 @@ MAPA.pantalla({
 - `data-estado="clave"` + `data-si-estado="clave"` dentro de `data-estado-grupo="..."`: alterna estados visuales (por ejemplo, con datos / vacío / error).
 - `data-toggle="clase"` (y opcional `data-objetivo="#selector"`): alterna una clase CSS en el botón o en el elemento indicado.
 
+### Pantallas propuestas
+
+Una pantalla nueva que diseñes (una idea, un rediseño, un módulo que aún no existe) va en `pantallas/<número>-<nombre>.js` con `MAPA.pantalla(...)`. Con la app real encendida aparece en la lista **Pantallas propuestas** de la vista App; la persona la abre, la comenta, edita sus textos y estilos, y vuelve con **← Volver a la app real**. Pon en `origen` el archivo del front que la implementará (aunque aún no exista) y en `nota` qué cambia frente a la actual. Para que sea fiel, copia la estructura y las clases de la pantalla real y usa sus variables CSS.
+
+## 3b. Modo desarrollador: relación con el código
+
+`actualizar` genera `motor/relaciones.js` (no lo edites): qué importa cada archivo del front, a qué rutas `/api/...` llama y en qué archivo y línea del back (Go) está cada una. En el mapa, **Modo desarrollador** muestra para lo elegido la pantalla del front, el componente compartido (por su `data-slot`), lo que importa y las rutas del back, y **Copiar contexto para IA** lo copia como texto.
+
+- `"rutas_app"` en `motor/mapa.json` dice qué archivo es cada ruta de la app en vivo: `[["/prefijo/", "ruta/al/Inicio.tsx"]]`. Con `#/Modulo/hoja` se busca `Modulo/hoja.tsx` junto a ese archivo.
+- Si recibes un **CONTEXTO MAPA**, empieza por esos archivos: son los que pintan y alimentan lo que la persona eligió.
+
 ## 4. Formato y seguridad
 
 - Tanto `MAPA.modulo(...)`, `MAPA.app(...)` como `MAPA.pantalla(...)` llevan **JSON estricto**: comillas dobles, sin comas finales, sin plantillas.
@@ -70,7 +81,7 @@ MAPA.pantalla({
 
 ## 5. Aplica "Copiar cambios"
 
-Si la persona pega un texto que empieza por `CAMBIOS MAPA`, trae ediciones (propiedad, antes y después) y comentarios sobre objetos del catálogo o sobre pantallas/diálogos de la app. Aplica el cambio en el código de la app y actualiza el `html` correspondiente para que coincida. Una edición hecha en un estilo propuesto (no `Actual`) o en un solo tema se aplica solo si la persona lo quiere así. Si algo es ambiguo, pregunta.
+Si la persona pega un texto que empieza por `CAMBIOS MAPA`, trae ediciones (propiedad CSS o `texto`, antes y después) y comentarios sobre objetos del catálogo o sobre pantallas/diálogos de la app. En la app en vivo cada línea trae `front:`, el archivo de esa ruta. Una edición `texto` cambia el texto visible: búscalo en ese archivo o en sus componentes. Aplica el cambio en el código de la app y actualiza el `html` correspondiente para que coincida. Una edición hecha en un estilo propuesto (no `Actual`) o en un solo tema se aplica solo si la persona lo quiere así. Si algo es ambiguo, pregunta.
 
 ## 6. Reglas
 

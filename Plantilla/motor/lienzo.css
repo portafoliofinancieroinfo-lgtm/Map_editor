@@ -86,6 +86,9 @@ body {
 }
 .me-comp { background: var(--me-panel); border: 1px solid var(--me-borde); border-radius: 10px; padding: 10px; margin-bottom: 12px; }
 .me-comp ul { padding-left: 18px; }
+.me-linea { display: block; font-size: 11px; margin: 3px 0; overflow-wrap: anywhere; }
+.me-escribe { color: var(--me-acento-texto); }
+.inspector dd code { overflow-wrap: anywhere; }
 .me-grupo-fila { display: flex; gap: 4px; align-items: center; }
 .me-grupo-fila > .capas-obj { flex: 1; }
 .me-grupo-fila:has(> .capas-obj[hidden]) { display: none; }
