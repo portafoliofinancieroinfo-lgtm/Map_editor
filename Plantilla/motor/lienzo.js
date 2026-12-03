@@ -1184,17 +1184,7 @@
           h('div', { class: 'me-fila-ctrl' }, inpNombre,
             h('button', {
               type: 'button',
-              onclick: () => {
-                const total = datos.comentarios.filter((c) => c.grupoId === g.id).length;
-                if (!confirm(`¿Borrar el grupo "${g.nombre}"${total ? ` y sus ${total} comentario(s)` : ''}?`)) return;
-                datos.grupos = datos.grupos.filter((x) => x.id !== g.id);
-                datos.comentarios = datos.comentarios.filter((c) => c.grupoId !== g.id);
-                if (grupoActivoId === g.id) grupoActivoId = datos.grupos[0]?.id || null;
-                guardar();
-                aplicarMarcasGrupos();
-                construirCapas();
-                seleccionar(null);
-              }
+              onclick: () => borrarGrupo(g)
             }, 'Borrar')),
           h('div', { class: 'me-colores' }, COLORES_GRUPO.map((c) => h('button', {
             type: 'button', class: 'me-color-btn' + (g.color === c ? ' activo' : ''), style: `background:${c}`,
@@ -1295,9 +1285,11 @@
   const btnBorrarComentarios = h('button', {
     type: 'button',
     onclick: () => {
-      if (!confirm(`¿Borrar los ${datos.comentarios.length} comentario(s)? Los grupos y las ediciones se conservan. No se puede deshacer.`)) return;
+      if (!confirm(`¿Borrar los ${datos.comentarios.length} comentario(s)? También los grupos sin nombre propio; las ediciones se conservan. No se puede deshacer.`)) return;
       datos.comentarios = [];
       guardar();
+      soltarSeleccion(); // sin comentarios, los grupos automáticos sobran
+      aplicarMarcasGrupos();
       construirCapas();
       inspeccionar();
     }
@@ -1456,17 +1448,31 @@
   document.addEventListener('keydown', atajo);
 
   /* ---------- capas ---------- */
+  function borrarGrupo(g) {
+    const total = datos.comentarios.filter((c) => c.grupoId === g.id).length;
+    if (!confirm(`¿Borrar el grupo "${g.nombre}"${total ? ` y sus ${total} comentario(s)` : ''}?`)) return;
+    datos.grupos = datos.grupos.filter((x) => x.id !== g.id);
+    datos.comentarios = datos.comentarios.filter((c) => c.grupoId !== g.id);
+    if (grupoActivoId === g.id) grupoActivoId = datos.grupos[0]?.id || null;
+    guardar();
+    aplicarMarcasGrupos();
+    construirCapas();
+    if (sel?.grupoId === g.id) seleccionar(null);
+    else inspeccionar();
+  }
+
   function seccionGrupos() {
     if (!datos.grupos.length) return null;
     return h('details', { class: 'me-bloque', open: true }, h('summary', {}, `Grupos (${datos.grupos.length})`),
-      datos.grupos.map((g) => h('button', {
+      datos.grupos.map((g) => h('div', { class: 'me-grupo-fila' }, h('button', {
         type: 'button', class: 'capas-obj' + (g.id === grupoActivoId ? ' activo' : ''),
         'data-grupo': g.id, 'data-busca': plano(g.nombre),
         onclick: () => seleccionar({ tipo: 'grupo', grupoId: g.id })
       },
       h('span', { class: 'me-dot', style: `background:${g.color};align-self:center` }),
       h('span', {}, g.nombre),
-      h('span', { class: 'cuenta' }, String((g.items || []).length)))));
+      h('span', { class: 'cuenta' }, String((g.items || []).length))),
+      h('button', { type: 'button', title: 'Borrar grupo', 'aria-label': `Borrar ${g.nombre}`, onclick: () => borrarGrupo(g) }, '×'))));
   }
 
   function construirCapas() {
