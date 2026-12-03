@@ -1292,8 +1292,20 @@
   document.body.append(capaMarcas);
   let marcas = [];
 
+  const btnBorrarComentarios = h('button', {
+    type: 'button',
+    onclick: () => {
+      if (!confirm(`¿Borrar los ${datos.comentarios.length} comentario(s)? Los grupos y las ediciones se conservan. No se puede deshacer.`)) return;
+      datos.comentarios = [];
+      guardar();
+      construirCapas();
+      inspeccionar();
+    }
+  }, 'Borrar comentarios');
+
   /* La lista muestra todos; los marcadores, solo los del estilo y tema activos (como las ediciones). */
   function pintarComentarios() {
+    btnBorrarComentarios.hidden = !datos.comentarios.length;
     const numeros = new Map(), enVista = new Map();
     const filas = datos.comentarios.map((c) => {
       const clave = claveComentario(c);
@@ -1425,6 +1437,7 @@
     h('form', { method: 'dialog' }, h('button', {}, 'Cerrar')));
   document.body.append(ayuda);
   $('btnCopiar').before(h('button', { type: 'button', title: 'Atajos de teclado (tecla ?)', onclick: () => ayuda.showModal() }, 'Atajos (?)'));
+  $('btnCopiar').before(btnBorrarComentarios);
 
   const CAMPOS = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), '
     + '[role="textbox"], [role="searchbox"], [role="combobox"], [role="listbox"], [role="menu"], [role="grid"], [role="spinbutton"]';
